@@ -1,0 +1,74 @@
+### TripPulse ingestion-service: sample requests
+### Run in VS Code (REST Client extension) or IntelliJ HTTP Client.
+@host = http://localhost:18101
+
+### 1. Seed 300 demo bookings (sets the demo clock anchor to the current hour)
+POST {{host}}/api/v1/simulator/bookings?count=300&seed=42
+
+### 2. List scenarios
+GET {{host}}/api/v1/simulator/scenarios
+
+### 3. Play the storm (speed 60: a 6-hour storm's alerts arrive in about a minute)
+POST {{host}}/api/v1/simulator/scenarios/storm-closes-airport/runs?speed=60
+
+### 4. Watch the run (copy the runId from the response above)
+GET {{host}}/api/v1/simulator/runs/run-xxxxxxxx
+
+### 5. Push a flight delay directly, as an airline webhook would
+POST {{host}}/api/v1/feeds/flight-status
+Content-Type: application/json
+
+{
+  "updateId": "manual-1",
+  "flightNumber": "BA 548",
+  "origin": "LHR",
+  "destination": "FCO",
+  "scheduledDeparture": "2026-12-07T10:00:00Z",
+  "estimatedDeparture": "2026-12-07T12:30:00Z",
+  "status": "DELAYED",
+  "reportedAt": "2026-12-07T08:00:00Z"
+}
+
+### 6. Send it again: 200 DUPLICATE, nothing new on Kafka
+POST {{host}}/api/v1/feeds/flight-status
+Content-Type: application/json
+
+{
+  "updateId": "manual-1",
+  "flightNumber": "BA 548",
+  "origin": "LHR",
+  "destination": "FCO",
+  "scheduledDeparture": "2026-12-07T10:00:00Z",
+  "estimatedDeparture": "2026-12-07T12:30:00Z",
+  "status": "DELAYED",
+  "reportedAt": "2026-12-07T08:00:00Z"
+}
+
+### 7. Weather alert with an airport closure
+POST {{host}}/api/v1/feeds/weather-alerts
+Content-Type: application/json
+
+{
+  "alertId": "wx-manual-1",
+  "location": "FCO",
+  "phenomenon": "STORM",
+  "severity": "EXTREME",
+  "effective": "2026-12-07T11:00:00Z",
+  "expires": "2026-12-07T17:00:00Z",
+  "headline": "Fiumicino closed",
+  "windSpeedKph": 110,
+  "closesAirport": true,
+  "issuedAt": "2026-12-07T08:00:00Z"
+}
+
+### 8. Malformed message: 400 with the reason
+POST {{host}}/api/v1/feeds/flight-status
+Content-Type: application/json
+
+{
+  "updateId": "bad-1", "flightNumber": "BA548", "origin": "LHR", "destination": "FCO",
+  "scheduledDeparture": "2026-12-07T10:00:00Z", "status": "DELAYED", "reportedAt": "2026-12-07T08:00:00Z"
+}
+
+### 9. Metrics
+GET {{host}}/actuator/prometheus
