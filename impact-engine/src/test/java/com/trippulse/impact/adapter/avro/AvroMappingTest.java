@@ -114,7 +114,7 @@ class AvroMappingTest {
         var assessment = new ImpactAnalyzer().assess(delay, booking, SampleEvents.T0.minusSeconds(3600)).orElseThrow();
         String impactId = ImpactIds.of(episode, booking.id(), booking.version());
 
-        ImpactedBooking wire = AvroMapping.toAvro(new BookingImpact(impactId, episode, booking.version(), assessment));
+        ImpactedBooking wire = AvroMapping.toAvro(new BookingImpact(impactId, episode, booking, assessment));
 
         assertThat(wire.getImpactId()).isEqualTo(impactId);
         assertThat(wire.getBookingId()).isEqualTo("BK-1");
@@ -129,6 +129,17 @@ class AvroMappingTest {
         assertThat(wire.getMergedAlertCount()).isEqualTo(1);
         assertThat(wire.getDisruptionIngestedAt()).isEqualTo(SampleEvents.flightDelay().getIngestedAt());
         assertThat(wire.getAssessedAt()).isEqualTo(SampleEvents.T0.minusSeconds(3600));
+        // v2 enrichment for the orchestrator and the message writer
+        assertThat(wire.getCustomer().getDisplayName()).isEqualTo("Ada Lovelace");
+        var flight = wire.getAffectedItems().get(0);
+        var tour = wire.getAffectedItems().get(1);
+        assertThat(flight.getSupplierReference()).isEqualTo("BA-PNR-1");
+        assertThat(flight.getAvailableFrom()).as("the airline re-accommodates flights").isNull();
+        assertThat(tour.getName()).isEqualTo("Colosseum Underground");
+        assertThat(tour.getSupplierId()).isEqualTo("TOUR-ROMA-1");
+        assertThat(tour.getLocationCode()).isEqualTo("FCO");
+        // lands T0+2h30 +3h delay, +90 min connection
+        assertThat(tour.getAvailableFrom()).isEqualTo(SampleEvents.T0.plus(Duration.ofHours(7)));
     }
 
     @Test

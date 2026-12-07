@@ -90,13 +90,18 @@ public final class AvroMapping {
                 .setImpactKey(d.scope().value())
                 .setAlertLevel(com.trippulse.avro.common.AlertLevel.valueOf(d.level().name()))
                 .setDisruptionWindow(window(d.window()))
-                .setAffectedItems(a.affectedItems().stream().map(AvroMapping::affectedItem).toList())
+                .setAffectedItems(a.affectedItems().stream().map(i -> affectedItem(i, impact.booking())).toList())
                 .setSeverityScore(a.severity().value())
                 .setSeverityBand(com.trippulse.avro.common.SeverityBand.valueOf(a.severity().band().name()))
                 .setScoreFactors(a.severity().factors())
                 .setMergedAlertCount(impact.episode().alertCount())
                 .setDisruptionIngestedAt(impact.episode().effectiveIngestedAt())
                 .setAssessedAt(a.assessedAt())
+                .setCustomer(com.trippulse.avro.common.CustomerRef.newBuilder()
+                        .setCustomerId(impact.booking().customer().id().value())
+                        .setDisplayName(impact.booking().customer().displayName())
+                        .setPreferredLanguage(impact.booking().customer().preferredLanguage())
+                        .build())
                 .build();
     }
 
@@ -125,13 +130,20 @@ public final class AvroMapping {
         };
     }
 
-    private static com.trippulse.avro.impact.AffectedItem affectedItem(AffectedItem a) {
+    private static com.trippulse.avro.impact.AffectedItem affectedItem(AffectedItem a, Booking booking) {
+        ItineraryItem item = booking.item(a.itemId())
+                .orElseThrow(() -> new IllegalStateException("affected item " + a.itemId() + " not in " + booking.id()));
         return com.trippulse.avro.impact.AffectedItem.newBuilder()
                 .setItemId(a.itemId().value())
                 .setItemType(com.trippulse.avro.common.ItemType.valueOf(a.itemType().name()))
                 .setWindow(window(a.window()))
                 .setImpactKind(com.trippulse.avro.impact.ImpactKind.valueOf(a.kind().name()))
                 .setReason(a.reason())
+                .setSupplierId(item.supplierId().value())
+                .setName(item.name())
+                .setLocationCode(item.location().value())
+                .setSupplierReference(item.supplierReference())
+                .setAvailableFrom(a.availableFrom())
                 .build();
     }
 

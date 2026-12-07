@@ -47,7 +47,7 @@ public final class ImpactAssessmentService {
                 .map(assessment -> {
                     metrics.impact(assessment.severity().band());
                     return new BookingImpact(ImpactIds.of(episode, booking.id(), booking.version()),
-                            episode, booking.version(), assessment);
+                            episode, booking, assessment);
                 });
     }
 
