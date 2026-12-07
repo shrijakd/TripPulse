@@ -6,6 +6,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -42,7 +43,8 @@ public class RedisReplayGuard implements ReplayGuard {
             return !Boolean.FALSE.equals(claimed);
         } catch (DataAccessException e) {
             failOpen.increment();
-            log.warn("Replay guard unavailable, publishing {} without a replay check: {}", eventId, e.getMessage());
+            log.warn("Replay guard unavailable, publishing {} without a replay check: {} ({})", eventId, e.getMessage(),
+                    NestedExceptionUtils.getMostSpecificCause(e).toString());
             return true;
         }
     }
