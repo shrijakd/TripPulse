@@ -28,6 +28,7 @@
     <modules>
         <module>trippulse-domain</module>
         <module>trippulse-contracts</module>
+        <module>ingestion-service</module>
     </modules>
 
     <properties>
