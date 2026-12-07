@@ -1,0 +1,60 @@
+### AI communication service (http://localhost:18105)
+@base = http://localhost:18105
+
+### Which LLM writes the messages, and is its circuit breaker open?
+GET {{base}}/api/v1/communications/llm
+
+### Latest messages (customer message, agent summary, how each was written)
+GET {{base}}/api/v1/communications?limit=20
+
+### Only the ones the template wrote (LLM off, down, slow, or a guardrail said no)
+GET {{base}}/api/v1/communications?mode=FALLBACK_TEMPLATE&limit=20
+
+### Everything a customer was told
+# @name forBooking
+GET {{base}}/api/v1/communications?bookingId=BK-00001
+
+### One message
+GET {{base}}/api/v1/communications/{{forBooking.response.body.$[0].messageId}}
+
+### Counts: LLM vs template, why the template was used, which guardrails the model broke
+GET {{base}}/api/v1/communications/stats
+
+### Preview: write the message for an outcome without storing or sending it.
+# Calls the LLM when one is configured. Change the facts and watch the guardrails react.
+POST {{base}}/api/v1/communications/preview
+Content-Type: application/json
+
+{
+  "outcomeId": "preview-1",
+  "sagaId": "saga-preview",
+  "bookingId": "BK-20419",
+  "impactId": "imp-91",
+  "disruptionId": "dis-4411",
+  "disruptionType": "FLIGHT_DELAY",
+  "disruptionScopeKey": "FLT:AZ0204:2026-12-07",
+  "disruptionWindow": { "start": "2026-12-07T10:00:00Z", "end": "2026-12-07T13:00:00Z" },
+  "severityBand": "HIGH",
+  "status": "REBOOKED",
+  "customer": { "customerId": "CU-77", "displayName": "Giulia Rossi", "language": "it" },
+  "changes": [
+    {
+      "itemId": "H1", "itemType": "HOTEL", "action": "REPLACED",
+      "originalSupplierId": "HOTEL-ROMA-3", "originalName": "Hotel Aurora",
+      "originalWindow": { "start": "2026-12-07T14:00:00Z", "end": "2026-12-08T08:00:00Z" },
+      "newSupplierId": "HOTEL-ROMA-8", "newName": "Hotel Bellavista",
+      "newWindow": { "start": "2026-12-07T14:00:00Z", "end": "2026-12-08T08:00:00Z" },
+      "newReference": "CNF-HTL-7Q2M9X4K1D"
+    }
+  ],
+  "failedStep": null,
+  "failureReason": null,
+  "disruptionIngestedAt": "2026-12-07T09:59:58Z",
+  "decidedAt": "2026-12-07T10:00:01Z"
+}
+
+### Metrics: LLM latency, template rate, guardrail violations
+GET {{base}}/actuator/prometheus
+
+### Health
+GET {{base}}/actuator/health
