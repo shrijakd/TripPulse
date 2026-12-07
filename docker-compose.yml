@@ -1,0 +1,145 @@
+# TripPulse local stack. One command: `docker compose up -d`
+#
+# Phase 1 brings up the infrastructure. Each later phase adds its service here.
+# Host ports are deliberately offset from the defaults (15432 not 5432 ...) so TripPulse can
+# run next to other local projects. Override any of them in a .env file (see .env.example).
+name: trippulse
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 20s
+
+services:
+  # ---------------------------------------------------------------------------
+  # Kafka in KRaft mode: a single node acting as both broker and controller.
+  # No ZooKeeper. Production (Helm) runs 3 controllers + 3 brokers.
+  # ---------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.9.2
+    container_name: trippulse-kafka
+    hostname: kafka
+    ports:
+      - "${KAFKA_HOST_PORT:-19092}:19092"
+    environment:
+      CLUSTER_ID: "dHJpcHB1bHNlLWxvY2FsMQ"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # INTERNAL for containers, EXTERNAL for apps running on the host (IDE, tests).
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      # Single node: every internal topic must have replication factor 1.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      # Needed for Kafka Streams exactly_once_v2 on one broker.
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topics are created explicitly from infra/kafka/topics.conf. A typo in a topic name
+      # should fail loudly, not silently create a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+
+  # One-shot job: creates all topics idempotently, then exits.
+  kafka-init:
+    image: apache/kafka:3.9.2
+    container_name: trippulse-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      REPLICATION_FACTOR: 1
+    volumes:
+      - ./infra/kafka/topics.conf:/opt/trippulse/topics.conf:ro
+      - ./infra/kafka/create-topics.sh:/opt/trippulse/create-topics.sh:ro
+    entrypoint: ["/bin/sh", "/opt/trippulse/create-topics.sh"]
+    restart: "no"
+
+  schema-registry:
+    image: confluentinc/cp-schema-registry:7.9.11
+    container_name: trippulse-schema-registry
+    hostname: schema-registry
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${SCHEMA_REGISTRY_HOST_PORT:-18081}:8081"
+    environment:
+      SCHEMA_REGISTRY_HOST_NAME: schema-registry
+      SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: PLAINTEXT://kafka:9092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
+      # Consumers must always be able to read older data. Matches SchemaCompatibilityTest.
+      SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: backward
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/subjects > /dev/null"]
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 16: one instance locally, one database and role per service.
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: trippulse-postgres
+    ports:
+      - "${POSTGRES_HOST_PORT:-15432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-trippulse_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-trippulse_admin}
+      POSTGRES_DB: trippulse
+      SERVICE_DB_PASSWORD: ${SERVICE_DB_PASSWORD:-trippulse}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d trippulse"]
+
+  # ---------------------------------------------------------------------------
+  # Redis: idempotency keys, distributed locks, short-lived caches.
+  # noeviction: Redis must refuse writes rather than silently drop an idempotency key or a
+  # lock under memory pressure. Every key has a TTL, so memory stays bounded.
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7.4-alpine
+    container_name: trippulse-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_HOST_PORT:-16379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "redis-cli", "ping"]
+
+  # Developer UI for topics, messages, consumer lag and schemas: http://localhost:18080
+  kafka-ui:
+    image: kafbat/kafka-ui:v1.4.2
+    container_name: trippulse-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+      schema-registry:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_UI_HOST_PORT:-18080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: trippulse-local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      DYNAMIC_CONFIG_ENABLED: "false"
+
+volumes:
+  kafka-data:
+  postgres-data:
+  redis-data:
