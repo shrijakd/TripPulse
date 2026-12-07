@@ -1,0 +1,65 @@
+spring:
+  application:
+    name: ingestion-service
+  threads:
+    virtual:
+      enabled: true          # Java 21 virtual threads for request handling (blocking Kafka acks are cheap)
+  mvc:
+    problemdetails:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+      acks: all                       # durable: every in-sync replica has the event
+      compression-type: lz4
+      properties:
+        enable.idempotence: true      # no duplicates from producer retries
+        max.in.flight.requests.per.connection: 5
+        linger.ms: 5                  # small batching window: throughput without hurting the p95 budget
+        # Kafka requires delivery.timeout.ms >= linger.ms + request.timeout.ms
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 30000
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        # Convenient locally. In Kubernetes schemas are registered by CI and this is false.
+        auto.register.schemas: ${AUTO_REGISTER_SCHEMAS:true}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:16379}
+      timeout: 500ms               # fail fast: the replay guard fails open rather than stall ingestion
+
+server:
+  port: ${SERVER_PORT:18101}
+  shutdown: graceful
+
+trippulse:
+  ingestion:
+    min-flight-delay: 15m
+    cancellation-window: 24h
+    default-supplier-closure: 24h
+    replay-guard-ttl: 24h
+    publish-timeout: 10s
+    poller:
+      flight-status:
+        enabled: ${FLIGHT_FEED_POLL_ENABLED:false}
+        url: ${FLIGHT_FEED_URL:http://localhost:18199/flight-status}
+        interval: PT30S
+  simulator:
+    enabled: ${SIMULATOR_ENABLED:true}
+    default-speed: 60
+    scheduler-threads: 2
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      service: ${spring.application.name}
