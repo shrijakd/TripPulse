@@ -5,8 +5,8 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 1 of 7 complete.** Domain model, Avro contracts and local infrastructure.
-> The services arrive in phases 2 to 6.
+> **Status: Phase 2 of 7 complete.** Domain model, Avro contracts, local infrastructure, and the
+> ingestion service with its scenario simulator. The remaining services arrive in phases 3 to 6.
 
 ## Architecture (target)
 
@@ -30,6 +30,9 @@ flowchart LR
 |---|---|
 | `trippulse-domain/` | Shared kernel. Value objects and pure business rules (`ImpactAnalyzer`, `SeverityScorer`). Plain Java 21, no framework. |
 | `trippulse-contracts/` | Avro schemas and generated classes, topic and header names. Every service depends on this. |
+| `ingestion-service/` | Feed webhooks and poller, normalisation, Redis replay guard, scenario simulator, demo booking seeder. |
+| `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
+| `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
 | `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
 | `docs/adr/` | Architecture decision records: the *why* behind each choice. |
 | `docker-compose.yml` | The whole local stack. |
@@ -54,6 +57,34 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 | Kafka UI | http://localhost:18080 |
 | PostgreSQL | `localhost:15432`, admin `trippulse_admin` / `trippulse_admin` |
 | Redis | `localhost:16379` |
+| ingestion-service | http://localhost:18101 (`/actuator/health`, `/actuator/prometheus`) |
+
+## Try it: ingest disruptions
+
+```bash
+# 1. Seed 300 demo trips (London/Paris/Frankfurt/Madrid to Rome, Barcelona, Athens)
+curl -X POST "localhost:18101/api/v1/simulator/bookings?count=300&seed=42"
+
+# 2. Play the storm. Speed 60 = a 6-hour storm's alerts arrive in about a minute.
+curl -X POST "localhost:18101/api/v1/simulator/scenarios/storm-closes-airport/runs?speed=60"
+
+# 3. Follow the run (runId from step 2); outcomes show PUBLISHED / DUPLICATE / IGNORED
+curl "localhost:18101/api/v1/simulator/runs/<runId>"
+```
+
+Then open Kafka UI (http://localhost:18080) and look at `disruptions.raw` (keyed by impact key)
+and `bookings.itinerary`. More requests, including webhook payloads, are in
+[http/ingestion.http](http/ingestion.http).
+
+| Scenario | What happens |
+|---|---|
+| `storm-closes-airport` | Weather warning re-issued 4 times, FCO closed for 6 h (3 re-issues), AZ0203 delayed 4 h, AF1404 cancelled, LH0232 delayed 3 h |
+| `flight-delay-cascade` | BA0548 slips 45 min, then 2 h, then 3 h 30; an on-time report for another flight is filtered out |
+| `supplier-closure` | Colosseum tour operator strikes for 48 h; Barcelona coach company down for 6 h |
+
+Feed webhooks: `POST /api/v1/feeds/{flight-status|weather-alerts|supplier-status}`.
+202 = published, 200 = duplicate or nothing to act on, 400 = malformed (with the reason),
+503 + `Retry-After` = event bus unavailable, retry.
 
 Host ports are offset from the defaults so TripPulse can run next to other local projects.
 Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
@@ -106,11 +137,12 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0003](docs/adr/0003-kafka-kraft-and-topic-design.md): Kafka KRaft and topic design
 - [ADR 0004](docs/adr/0004-impact-keys-and-severity-scoring.md): impact keys and rule-based severity scoring
 - [ADR 0005](docs/adr/0005-database-per-service-and-redis-usage.md): database per service; what Redis is for
+- [ADR 0006](docs/adr/0006-ingestion-edge-design.md): ingestion edge: one pipeline, deterministic ids, fail-open replay guard
 
 ## Roadmap
 
 1. ✅ Domain model, Avro schemas, Docker Compose infrastructure
-2. ingestion-service and scenario simulator
+2. ✅ ingestion-service and scenario simulator
 3. impact-engine (Kafka Streams) with topology tests
 4. Saga orchestrator, supplier adapters, compensation
 5. Spring AI communication service
