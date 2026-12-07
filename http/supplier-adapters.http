@@ -1,0 +1,62 @@
+### Supplier adapters (http://localhost:18104). Run top to bottom in IntelliJ or the VS Code REST Client.
+@base = http://localhost:18104
+
+### Alternatives for a tour the traveller can no longer make (original 14:00-17:00, available from 17:00)
+# @name search
+POST {{base}}/api/v1/suppliers/tour/alternatives
+Content-Type: application/json
+
+{
+  "locationCode": "FCO",
+  "preferredSupplierId": "TOUR-FCO-VATICAN",
+  "desiredStart": "2030-06-01T14:00:00Z",
+  "desiredEnd": "2030-06-01T17:00:00Z",
+  "earliestStart": "2030-06-01T17:00:00Z",
+  "limit": 5
+}
+
+### Hold the first offer. Sending the same Idempotency-Key again returns the same hold (200, Idempotent-Replayed).
+# @name hold
+POST {{base}}/api/v1/suppliers/tour/holds
+Content-Type: application/json
+Idempotency-Key: demo-hold-1
+
+{ "offerId": "{{search.response.body.offers[0].offerId}}", "bookingId": "BK-DEMO" }
+
+### Confirm the hold: returns the new reservation reference
+POST {{base}}/api/v1/suppliers/tour/holds/{{hold.response.body.holdId}}/confirm
+
+### Release (or cancel the confirmation). Idempotent.
+DELETE {{base}}/api/v1/suppliers/tour/holds/{{hold.response.body.holdId}}
+
+### Cancel an original reservation by reference
+POST {{base}}/api/v1/suppliers/hotel/reservations/TP-ABC123/cancellation
+
+### --- Chaos ---------------------------------------------------------------------------------
+
+### Current faults
+GET {{base}}/api/v1/chaos
+
+### Tour holds fail (searches still work): sagas hold the hotel, fail the tour, then compensate
+PUT {{base}}/api/v1/chaos/tour
+Content-Type: application/json
+
+{ "outage": true, "operations": ["hold"] }
+
+### Flaky hotels: 30% of calls fail and are retried by Resilience4j
+PUT {{base}}/api/v1/chaos/hotel
+Content-Type: application/json
+
+{ "failureRate": 0.3 }
+
+### Slow coaches: 2 s per call trips the breaker's slow-call threshold
+PUT {{base}}/api/v1/chaos/coach
+Content-Type: application/json
+
+{ "latencyMs": 2000 }
+
+### Clear all faults and close every breaker
+DELETE {{base}}/api/v1/chaos
+
+### Breaker states (also in /actuator/health and /actuator/prometheus)
+GET {{base}}/actuator/circuitbreakers

@@ -1,0 +1,36 @@
+### Rebooking orchestrator (http://localhost:18103)
+@base = http://localhost:18103
+
+### Latest sagas
+GET {{base}}/api/v1/sagas?limit=20
+
+### Sagas waiting for an agent (plans that cancel items, or change more than max-auto-changes)
+# @name waiting
+GET {{base}}/api/v1/sagas?status=AWAITING_APPROVAL
+
+### Sagas that needed a person
+GET {{base}}/api/v1/sagas?status=FAILED
+
+### One saga with its plan, holds and decision
+GET {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}
+
+### Approve: the saga now holds and confirms the plan. Phase 6 takes the agent from the JWT instead.
+POST {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}/approve
+Content-Type: application/json
+
+{ "decidedBy": "agent-7", "note": "customer agreed by phone" }
+
+### Reject: the saga ends REJECTED, nothing changes at the suppliers
+POST {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}/reject
+Content-Type: application/json
+
+{ "decidedBy": "agent-7", "reason": "customer prefers a refund" }
+
+### Items TripPulse has changed on a booking
+GET {{base}}/api/v1/bookings/BK-00001/items
+
+### Health (db, redis, outbox lag) and the end-to-end latency SLO metric
+GET {{base}}/actuator/health
+
+###
+GET {{base}}/actuator/metrics/trippulse.rebooking.decision.latency
