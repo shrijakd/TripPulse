@@ -1,0 +1,118 @@
+# TripPulse
+
+An event-driven engine for travel disruptions. It takes in flight delays, severe weather and
+supplier closures in real time, works out which bookings each one affects, rebooks them with a
+saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
+and agents.
+
+> **Status: Phase 1 of 7 complete.** Domain model, Avro contracts and local infrastructure.
+> The services arrive in phases 2 to 6.
+
+## Architecture (target)
+
+```mermaid
+flowchart LR
+    feeds[Flight / weather / supplier feeds<br/>+ scenario simulator] --> ing[ingestion-service]
+    ing -- disruptions.raw --> ie[impact-engine<br/>Kafka Streams]
+    bk[(bookings.itinerary<br/>compacted)] --> ie
+    ie -- bookings.impacted --> orch[rebooking-orchestrator<br/>saga + outbox]
+    orch <-->|HTTP + Resilience4j| sup[supplier-adapters<br/>hotel / tour / guide / coach]
+    orch -- rebooking.saga.progress --> dash[ops-dashboard<br/>WebSocket]
+    orch -- rebooking.outcomes --> ai[ai-communication-service<br/>Spring AI]
+    ai -- comms.generated --> dash
+    orch --- pg[(PostgreSQL)]
+    orch --- redis[(Redis)]
+```
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `trippulse-domain/` | Shared kernel. Value objects and pure business rules (`ImpactAnalyzer`, `SeverityScorer`). Plain Java 21, no framework. |
+| `trippulse-contracts/` | Avro schemas and generated classes, topic and header names. Every service depends on this. |
+| `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
+| `docs/adr/` | Architecture decision records: the *why* behind each choice. |
+| `docker-compose.yml` | The whole local stack. |
+
+## Quick start
+
+Prerequisites: JDK 21 and Docker. Maven is not needed because the wrapper downloads it.
+
+```bash
+# build and run all tests
+./mvnw verify            # Windows: mvnw.cmd verify
+
+# start the infrastructure
+docker compose up -d
+docker compose ps        # wait until everything shows "healthy"; kafka-init exits 0
+```
+
+| Service | URL / port on your machine |
+|---|---|
+| Kafka (from host) | `localhost:19092` |
+| Schema Registry | http://localhost:18081 |
+| Kafka UI | http://localhost:18080 |
+| PostgreSQL | `localhost:15432`, admin `trippulse_admin` / `trippulse_admin` |
+| Redis | `localhost:16379` |
+
+Host ports are offset from the defaults so TripPulse can run next to other local projects.
+Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
+delete the data volumes.
+
+## Domain model
+
+```
+Disruption ── scope: ImpactKey ──┐          Booking
+  type, alert level, window,     │            └── ItineraryItem (sealed)
+  delay                          │                  FlightSegment | HotelStay | TourSlot
+                                 ▼                  GuideAssignment | CoachTransfer
+                 ImpactKey: FLT:BA0117:2026-12-07 | LOC:FCO | SUP:HTL-ROMA-01
+                                 │
+               ImpactAnalyzer.assess(disruption, booking, now)
+                                 ▼
+        ImpactAssessment: affected items (DIRECT / KNOCK_ON) + SeverityScore (0-100, band, factors)
+```
+
+Example from the tests: BA117 London to Rome is delayed by 3 hours. The flight is hit **directly**.
+The 13:00 airport coach, the 15:00 hotel check-in and the 16:00 Colosseum tour are hit as
+**knock-on** effects, because they start before the delayed arrival plus a 90-minute connection
+buffer. Severity is 88 (CRITICAL), with each point explained.
+
+## Event contracts
+
+| Topic | Key | Value schema |
+|---|---|---|
+| `disruptions.raw` | impact key | `DisruptionEvent` |
+| `bookings.itinerary` (compacted) | bookingId | `BookingItinerary` |
+| `bookings.impacted` | bookingId | `ImpactedBooking` |
+| `rebooking.saga.progress` | bookingId | `SagaProgressEvent` |
+| `rebooking.outcomes` | bookingId | `RebookingOutcome` |
+| `comms.generated` | bookingId | `CommunicationGenerated` |
+| `*.DLT` | original key | original value + diagnostic headers |
+
+Schema Registry enforces BACKWARD compatibility, and `SchemaCompatibilityTest` enforces it at build
+time against the snapshots in `trippulse-contracts/src/test/resources/schema-baseline`. After a
+deliberate, compatible schema change, refresh the snapshots:
+
+```bash
+./mvnw test -pl trippulse-contracts -am -Dtest=SchemaCompatibilityTest \
+  -Dsurefire.failIfNoSpecifiedTests=false -Dtrippulse.schemas.updateBaseline=true
+```
+
+## Key design decisions
+
+- [ADR 0001](docs/adr/0001-hexagonal-architecture-and-module-layout.md): hexagonal architecture and module layout
+- [ADR 0002](docs/adr/0002-avro-schema-registry-backward-compatibility.md): Avro and Schema Registry, BACKWARD compatibility
+- [ADR 0003](docs/adr/0003-kafka-kraft-and-topic-design.md): Kafka KRaft and topic design
+- [ADR 0004](docs/adr/0004-impact-keys-and-severity-scoring.md): impact keys and rule-based severity scoring
+- [ADR 0005](docs/adr/0005-database-per-service-and-redis-usage.md): database per service; what Redis is for
+
+## Roadmap
+
+1. ✅ Domain model, Avro schemas, Docker Compose infrastructure
+2. ingestion-service and scenario simulator
+3. impact-engine (Kafka Streams) with topology tests
+4. Saga orchestrator, supplier adapters, compensation
+5. Spring AI communication service
+6. Ops dashboard over WebSocket
+7. Observability, load test, Helm chart, final README
