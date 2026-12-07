@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        module: [ingestion-service]
+        module: [ingestion-service, impact-engine]
     steps:
       - uses: actions/checkout@v4
 
