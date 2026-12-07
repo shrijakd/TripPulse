@@ -122,6 +122,35 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD", "redis-cli", "ping"]
 
+  # ---------------------------------------------------------------------------
+  # TripPulse services
+  # ---------------------------------------------------------------------------
+  ingestion-service:
+    build:
+      context: .
+      args:
+        MODULE: ingestion-service
+    image: trippulse/ingestion-service:local
+    container_name: trippulse-ingestion
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${INGESTION_HOST_PORT:-18101}:8080"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SIMULATOR_ENABLED: "true"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
   # Developer UI for topics, messages, consumer lag and schemas: http://localhost:18080
   kafka-ui:
     image: kafbat/kafka-ui:v1.4.2
