@@ -161,6 +161,26 @@ class ImpactAnalyzerTest {
     }
 
     @Test
+    void knockOnItemsCanResumeOnceTheTravellerArrivesAndADelayedFlightHasNoResumeTime() {
+        ImpactAssessment a = analyzer.assess(Fixtures.flightDelay(180), Fixtures.romeTrip(), NOW).orElseThrow();
+
+        // lands 12:30 + 3h = 15:30, plus the 90 min connection buffer
+        assertThat(a.affectedItems()).extracting(i -> i.itemId().value() + "@" + i.resumeTime().map(Object::toString).orElse("-"))
+                .containsExactly("F1@-", "C1@" + Fixtures.at(7, 17, 0), "H1@" + Fixtures.at(7, 17, 0),
+                        "T1@" + Fixtures.at(7, 17, 0));
+    }
+
+    @Test
+    void directlyHitItemCanResumeWhenTheDisruptionEnds() {
+        Disruption strike = Fixtures.supplierClosure(Fixtures.TOUR_OPERATOR, window(7, 0, 0, 8, 0, 0));
+
+        ImpactAssessment a = analyzer.assess(strike, Fixtures.romeTrip(), NOW).orElseThrow();
+
+        assertThat(a.affectedItems()).singleElement()
+                .satisfies(i -> assertThat(i.availableFrom()).isEqualTo(Fixtures.at(8, 0, 0)));
+    }
+
+    @Test
     void inactiveBookingsAreNeverAssessed() {
         assertThat(analyzer.assess(Fixtures.flightDelay(180), Fixtures.romeTrip(BookingStatus.CANCELLED), NOW))
                 .isEmpty();

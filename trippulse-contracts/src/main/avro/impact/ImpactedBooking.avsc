@@ -24,7 +24,17 @@
             { "name": "itemType", "type": "com.trippulse.avro.common.ItemType" },
             { "name": "window", "type": "com.trippulse.avro.common.TimeWindow" },
             { "name": "impactKind", "type": { "type": "enum", "name": "ImpactKind", "symbols": ["DIRECT", "KNOCK_ON"] } },
-            { "name": "reason", "type": "string" }
+            { "name": "reason", "type": "string" },
+            { "name": "supplierId", "type": "string", "default": "", "doc": "Added v2. Who to call to change or cancel the item." },
+            { "name": "name", "type": "string", "default": "", "doc": "Added v2. Hotel name, tour title ... A fact for customer messages." },
+            { "name": "locationCode", "type": "string", "default": "", "doc": "Added v2. Where alternatives must be found." },
+            { "name": "supplierReference", "type": "string", "default": "", "doc": "Added v2. Reservation to cancel when the item is replaced." },
+            {
+              "name": "availableFrom",
+              "type": ["null", { "type": "long", "logicalType": "timestamp-millis" }],
+              "default": null,
+              "doc": "Added v2. Earliest time the item can start again; null for a directly hit flight (the airline re-accommodates)."
+            }
           ]
         }
       }
@@ -34,6 +44,12 @@
     { "name": "scoreFactors", "type": { "type": "array", "items": "string" }, "default": [] },
     { "name": "mergedAlertCount", "type": "int", "default": 1, "doc": "How many raw alerts were folded into this impact by de-duplication." },
     { "name": "disruptionIngestedAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Carried forward to measure end-to-end latency." },
-    { "name": "assessedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+    { "name": "assessedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    {
+      "name": "customer",
+      "type": ["null", "com.trippulse.avro.common.CustomerRef"],
+      "default": null,
+      "doc": "Added v2. Who the rebooking outcome and messages are for."
+    }
   ]
 }

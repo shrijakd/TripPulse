@@ -66,7 +66,8 @@ public final class ImpactAnalyzer {
         List<FlightSegment> hitFlights = new ArrayList<>();
         for (ItineraryItem item : booking.items()) {
             if (isDirectlyHit(disruption, item)) {
-                affected.put(item.id(), AffectedItem.direct(item, directReason(disruption)));
+                Instant resume = item instanceof FlightSegment ? null : disruption.window().end();
+                affected.put(item.id(), AffectedItem.direct(item, directReason(disruption), resume));
                 if (item instanceof FlightSegment flight) {
                     hitFlights.add(flight);
                 }
@@ -85,7 +86,7 @@ public final class ImpactAnalyzer {
                     affected.put(later.id(), AffectedItem.knockOn(later,
                             "starts %s, before %s arrival + %d min connection (%s)".formatted(
                                     later.window().start(), flight.flightNumber(),
-                                    connectionBuffer.toMinutes(), reachableFrom)));
+                                    connectionBuffer.toMinutes(), reachableFrom), reachableFrom));
                 }
             }
         }
