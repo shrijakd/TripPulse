@@ -125,6 +125,14 @@
     } ],
     "default" : null
   }, {
+    "name" : "fallbackReason",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "doc" : "Why the template was used: LLM_DISABLED, CIRCUIT_OPEN, TIMEOUT, LLM_ERROR, UNPARSEABLE_OUTPUT or GUARDRAIL_VIOLATION. A string, not an enum, so a new reason never breaks an older consumer. Null when generationMode is LLM.",
+    "default" : null
+  }, {
     "name" : "guardrailViolations",
     "type" : {
       "type" : "array",

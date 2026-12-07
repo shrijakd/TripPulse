@@ -41,6 +41,12 @@
       "doc": "FALLBACK_TEMPLATE when the LLM failed, timed out, or its output broke a guardrail."
     },
     { "name": "model", "type": ["null", "string"], "default": null },
+    {
+      "name": "fallbackReason",
+      "type": ["null", "string"],
+      "default": null,
+      "doc": "Why the template was used: LLM_DISABLED, CIRCUIT_OPEN, TIMEOUT, LLM_ERROR, UNPARSEABLE_OUTPUT or GUARDRAIL_VIOLATION. A string, not an enum, so a new reason never breaks an older consumer. Null when generationMode is LLM."
+    },
     { "name": "guardrailViolations", "type": { "type": "array", "items": "string" }, "default": [] },
     { "name": "generatedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
   ]
