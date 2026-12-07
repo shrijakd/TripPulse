@@ -32,6 +32,7 @@
         <module>impact-engine</module>
         <module>supplier-adapters</module>
         <module>rebooking-orchestrator</module>
+        <module>ai-communication-service</module>
     </modules>
 
     <properties>
