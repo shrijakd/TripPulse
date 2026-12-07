@@ -1,0 +1,137 @@
+spring:
+  application:
+    name: ai-communication-service
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:15432}/${POSTGRES_DB:trippulse_comms}
+    username: ${POSTGRES_USER:trippulse_comms}
+    password: ${POSTGRES_PASSWORD:trippulse}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000      # ms (Hikari binds a long, not a Duration)
+  flyway:
+    enabled: true
+
+  # ---------------------------------------------------------------------------
+  # Spring AI. Exactly one chat provider is active, chosen by TRIPPULSE_LLM_PROVIDER:
+  #   none       every message is written from the template (the default: no key needed)
+  #   anthropic  Claude, needs ANTHROPIC_API_KEY
+  #   openai     OpenAI or any OpenAI-compatible server (OPENAI_BASE_URL), needs OPENAI_API_KEY
+  #   ollama     a local Ollama server (OLLAMA_BASE_URL)
+  # Every other model type the starters bring is switched off: their auto-configuration is on by
+  # default and would demand API keys this service never uses.
+  # ---------------------------------------------------------------------------
+  ai:
+    model:
+      chat: ${TRIPPULSE_LLM_PROVIDER:none}
+      embedding: none
+      image: none
+      audio:
+        speech: none
+        transcription: none
+      moderation: none
+    chat:
+      client:
+        enabled: false              # the service uses ChatModel directly; ChatClient would need one at startup
+    retry:
+      # Spring AI retries 10 times with backoff of up to minutes by default. The service has its
+      # own 30 s budget and a template to fall back on, so one quick retry is plenty.
+      max-attempts: 2
+      backoff:
+        initial-interval: 500ms
+        multiplier: 2
+        max-interval: 2s
+      on-client-errors: false       # a 400 will not get better by trying again
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY:not-set}
+      base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
+      chat:
+        options:
+          model: ${ANTHROPIC_MODEL:claude-opus-5-5}
+          # Room for adaptive thinking plus a ~150-word message and summary. Spring AI's default
+          # of 500 would cut a thinking model off before it writes the JSON.
+          max-tokens: 16000
+    openai:
+      api-key: ${OPENAI_API_KEY:not-set}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-4o-mini}
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:llama3.2}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: ai-communication-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # A poison record must reach the error handler (and the DLT), not crash the consumer loop.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      # An LLM call can take seconds. Small polls keep one poll's work far inside
+      # max.poll.interval.ms even if every call runs to the 30 s timeout (20 x 30 s = 10 min).
+      max-poll-records: 20
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
+        specific.avro.reader: true
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        isolation.level: read_committed
+        max.poll.interval.ms: 900000
+    listener:
+      # One offset commit per poll. A crash replays at most one poll; the message log turns each
+      # replayed outcome into a republish of the stored message, with no second LLM call.
+      ack-mode: batch
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+      acks: all
+      compression-type: lz4
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        linger.ms: 5
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 30000
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        auto.register.schemas: ${AUTO_REGISTER_SCHEMAS:true}
+
+server:
+  port: ${SERVER_PORT:18105}
+  shutdown: graceful
+
+trippulse:
+  comms:
+    listener-concurrency: 6         # rebooking.outcomes has 12 partitions: 2 per consumer thread
+    channel: EMAIL
+    skip-no-action-needed: true
+    send-timeout: 10s
+    llm:
+      timeout: 30s
+      sampling-parameters: false    # see AnthropicSamplingDefaults
+      breaker:
+        failure-rate-threshold: 50
+        sliding-window-size: 20
+        minimum-number-of-calls: 5
+        wait-in-open-state: 30s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  metrics:
+    tags:
+      service: ${spring.application.name}
