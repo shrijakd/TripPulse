@@ -1,0 +1,56 @@
+spring:
+  application:
+    name: impact-engine
+  mvc:
+    problemdetails:
+      enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    streams:
+      application-id: ${STREAMS_APPLICATION_ID:impact-engine}
+      # RocksDB state. Disposable: rebuilt from the changelog topics if lost, just slower to start.
+      state-dir: ${STREAMS_STATE_DIR:${java.io.tmpdir}/trippulse/impact-engine}
+      replication-factor: ${KAFKA_REPLICATION_FACTOR:1}   # internal topics; 3 in a real cluster
+      properties:
+        # Read, update state, write and commit offsets in one Kafka transaction.
+        processing.guarantee: exactly_once_v2
+        # EOS commit = transaction boundary = when consumers see results. 100 ms keeps p95 well under 2 s.
+        commit.interval.ms: 100
+        num.stream.threads: ${STREAM_THREADS:2}
+        num.standby.replicas: ${STANDBY_REPLICAS:0}       # 1 with several instances: fast failover
+        default.deserialization.exception.handler: com.trippulse.impact.adapter.streams.DeadLetterDeserializationHandler
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        auto.register.schemas: ${AUTO_REGISTER_SCHEMAS:true}
+
+server:
+  port: ${SERVER_PORT:18102}
+  shutdown: graceful
+
+trippulse:
+  impact:
+    partitions: 12
+    verify-partitions: ${VERIFY_PARTITIONS:true}
+    dedup:
+      quiet-period: PT30M
+      escalation-delay-step: PT30M
+      escalation-window-extension: PT30M
+    connection-buffer: PT90M
+    cancellation-slip: PT24H
+    purge-interval: PT5M
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      show-details: always          # Kafka Streams state and thread count in /actuator/health
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState, kafkaStreams
+  metrics:
+    tags:
+      service: ${spring.application.name}
