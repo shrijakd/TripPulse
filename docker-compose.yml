@@ -226,6 +226,41 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
 
+  # Writes a customer message and an agent summary for every saga outcome. With no LLM
+  # configured (the default) every message comes from the fallback template. To use Claude:
+  #   TRIPPULSE_LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=... docker compose up -d ai-communication-service
+  ai-communication-service:
+    build:
+      context: .
+      args:
+        MODULE: ai-communication-service
+    image: trippulse/ai-communication-service:local
+    container_name: trippulse-ai-communication-service
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${COMMS_HOST_PORT:-18105}:8080"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_PASSWORD: ${SERVICE_DB_PASSWORD:-trippulse}
+      TRIPPULSE_LLM_PROVIDER: ${TRIPPULSE_LLM_PROVIDER:-none}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-not-set}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-not-set}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
   # Developer UI for topics, messages, consumer lag and schemas: http://localhost:18080
   kafka-ui:
     image: kafbat/kafka-ui:v1.4.2
