@@ -1,0 +1,18 @@
+### TripPulse impact-engine: inspect live state
+### Run after seeding bookings and playing a scenario (see ingestion.http).
+@host = http://localhost:18102
+
+### 1. Alert episodes still open or in effect (re-issues are folded in: see alertCount)
+GET {{host}}/api/v1/impact/episodes
+
+### 2. How many bookings are watched under an impact key
+GET {{host}}/api/v1/impact/index/LOC:FCO?limit=10
+
+### 3. A flight key (flight numbers are canonicalised: BA548 = BA0548)
+GET {{host}}/api/v1/impact/index/FLT:BA548:2026-12-07
+
+### 4. Health, including the Kafka Streams state
+GET {{host}}/actuator/health
+
+### 5. Impact metrics: alerts by decision, impacts by band, assessment latency histogram
+GET {{host}}/actuator/prometheus
