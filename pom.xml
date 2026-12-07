@@ -30,6 +30,8 @@
         <module>trippulse-contracts</module>
         <module>ingestion-service</module>
         <module>impact-engine</module>
+        <module>supplier-adapters</module>
+        <module>rebooking-orchestrator</module>
     </modules>
 
     <properties>
@@ -46,6 +48,7 @@
         <avro.version>1.11.5</avro.version>
         <confluent.version>7.9.11</confluent.version>
         <spring-ai.version>1.1.8</spring-ai.version>
+        <resilience4j.version>2.3.0</resilience4j.version>
     </properties>
 
     <repositories>
@@ -99,6 +102,15 @@
                 <groupId>io.confluent</groupId>
                 <artifactId>kafka-schema-registry-client</artifactId>
                 <version>${confluent.version}</version>
+            </dependency>
+
+            <!-- Resilience: circuit breakers, retries and bulkheads around supplier calls -->
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-bom</artifactId>
+                <version>${resilience4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
 
             <!-- AI (used from phase 5) -->
