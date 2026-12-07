@@ -1,0 +1,101 @@
+spring:
+  application:
+    name: rebooking-orchestrator
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:15432}/${POSTGRES_DB:trippulse_orchestrator}
+    username: ${POSTGRES_USER:trippulse_orchestrator}
+    password: ${POSTGRES_PASSWORD:trippulse}
+    hikari:
+      maximum-pool-size: 20         # 32 concurrent sagas hold a connection only for the length of one save
+      connection-timeout: 5000      # ms (Hikari binds a long, not a Duration)
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:16379}
+      timeout: 500ms                # Redis is an optimisation here: fail fast and fall back to the database
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      group-id: rebooking-orchestrator
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # A poison record must reach the error handler (and the DLT), not crash the consumer loop.
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
+        specific.avro.reader: true
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        # The impact engine writes with exactly-once transactions: never read aborted records.
+        isolation.level: read_committed
+        max.poll.interval.ms: 60000
+    listener:
+      # One offset commit per poll, not per record: a per-record commit is a broker round trip on
+      # the hot path. A crash can replay up to one poll's worth of impacts, which the unique
+      # impact_id (and the Redis fast path) absorb, so the effect is still exactly once.
+      ack-mode: batch
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: io.confluent.kafka.serializers.KafkaAvroSerializer
+      acks: all
+      compression-type: lz4
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        linger.ms: 5
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 30000
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        auto.register.schemas: ${AUTO_REGISTER_SCHEMAS:true}
+
+server:
+  port: ${SERVER_PORT:18103}
+  shutdown: graceful
+
+trippulse:
+  orchestrator:
+    max-step-attempts: 3
+    max-compensation-attempts: 5
+    initial-backoff: 250ms
+    max-backoff: 5s
+    max-auto-changes: 3
+    alternatives-limit: 10
+    candidates-per-item: 3
+    search-horizon: 24h
+    max-concurrent-sagas: 32
+    lock-ttl: 60s
+    idempotency-ttl: 7d
+    recovery-interval: 500ms
+    recovery-batch: 200
+    listener-concurrency: 6         # bookings.impacted has 12 partitions: 2 per consumer thread
+    supplier:
+      base-url: ${SUPPLIER_ADAPTERS_URL:http://localhost:18104}
+      connect-timeout: 1s
+      read-timeout: 5s
+    outbox:
+      poll-interval: 100ms
+      batch-size: 200
+      send-timeout: 10s
+      retention: 24h
+      health-lag-threshold: 60s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  metrics:
+    tags:
+      service: ${spring.application.name}
