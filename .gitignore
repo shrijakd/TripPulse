@@ -1,0 +1,31 @@
+# Build output
+target/
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node (dashboard, phase 6)
+node_modules/
+dist/
+
+# Local secrets and overrides
+.env
+*.local.yml
+docker-compose.override.yml
+
+# Logs
+*.log
+logs/
