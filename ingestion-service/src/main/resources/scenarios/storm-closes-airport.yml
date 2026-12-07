@@ -1,0 +1,55 @@
+# A thunderstorm closes Rome Fiumicino (FCO) for six hours.
+#
+# Emission times ("at", "every") are scenario time from the run start, compressed by the speed
+# factor (default 60: the whole scenario plays in about a minute).
+# Disruption times ("startsIn", "lasts") are real time from the demo anchor (when bookings were
+# seeded), so they line up with the seeded flights into FCO.
+name: storm-closes-airport
+description: >
+  Severe thunderstorm over Rome. The weather service re-issues its warning every 15 minutes, the
+  airport closes from anchor+1h to anchor+7h, and three inbound flights are delayed or cancelled.
+  Shows de-duplication of repeated alerts and knock-on impact on coaches, hotels and tours.
+steps:
+  - at: PT0S
+    weather:
+      location: FCO
+      phenomenon: STORM
+      severity: SEVERE
+      startsIn: PT1H
+      lasts: PT6H
+      headline: Severe thunderstorm warning for Rome
+      windSpeedKph: 95
+    repeat:
+      times: 4
+      every: PT15M
+
+  - at: PT10M
+    weather:
+      location: FCO
+      phenomenon: STORM
+      severity: EXTREME
+      startsIn: PT1H
+      lasts: PT6H
+      headline: Fiumicino airport closed to all traffic
+      windSpeedKph: 110
+      closesAirport: true
+    repeat:
+      times: 3
+      every: PT20M
+
+  - at: PT20M
+    flight:
+      flightNumber: AZ0203
+      status: DELAYED
+      delay: PT4H
+
+  - at: PT25M
+    flight:
+      flightNumber: AF1404
+      status: CANCELLED
+
+  - at: PT30M
+    flight:
+      flightNumber: LH0232
+      status: DELAYED
+      delay: PT3H

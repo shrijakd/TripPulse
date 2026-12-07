@@ -1,0 +1,21 @@
+name: supplier-closure
+description: >
+  The Colosseum Underground tour operator closes for 48 hours (staff strike), and the Barcelona
+  airport coach company suspends service for the evening. No flight is affected: only the
+  bookings that use those two suppliers during the closure.
+steps:
+  - at: PT0S
+    supplier:
+      supplierId: TOUR-FCO-COLOSSEUM
+      supplierType: TOUR
+      closesIn: PT2H
+      lasts: PT48H
+      reason: Staff strike
+
+  - at: PT5M
+    supplier:
+      supplierId: COACH-BCN
+      supplierType: COACH
+      closesIn: PT3H
+      lasts: PT6H
+      reason: Vehicle maintenance

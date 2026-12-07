@@ -1,0 +1,30 @@
+name: flight-delay-cascade
+description: >
+  BA0548 London to Rome slips three times as the inbound aircraft runs later and later
+  (45 min, then 2 h, then 3 h 30). Each update is a new feed message for the same flight, so the
+  impact engine must merge them and act on the latest. The first update alone only threatens the
+  airport coach; the last one also costs the hotel check-in and the evening tour.
+steps:
+  - at: PT0S
+    flight:
+      flightNumber: BA0548
+      status: DELAYED
+      delay: PT45M
+
+  - at: PT10M
+    flight:
+      flightNumber: BA0548
+      status: DELAYED
+      delay: PT2H
+
+  - at: PT20M
+    flight:
+      flightNumber: BA0548
+      status: DELAYED
+      delay: PT3H30M
+
+  # An on-time flight report: normalised and ignored, to show non-actionable messages are filtered.
+  - at: PT5M
+    flight:
+      flightNumber: BA0478
+      status: ON_TIME
