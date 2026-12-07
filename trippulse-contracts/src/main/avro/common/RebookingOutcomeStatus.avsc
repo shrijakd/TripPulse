@@ -1,0 +1,7 @@
+{
+  "type": "enum",
+  "name": "RebookingOutcomeStatus",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Final result of a saga as the customer experiences it. The saga is all-or-nothing, so there is no partial rebooking.",
+  "symbols": ["REBOOKED", "ROLLED_BACK", "MANUAL_REVIEW", "REJECTED", "NO_ACTION_NEEDED"]
+}

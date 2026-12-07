@@ -1,0 +1,7 @@
+{
+  "type": "enum",
+  "name": "SagaStep",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Forward steps of the rebooking saga, in execution order. Compensation runs them in reverse.",
+  "symbols": ["FIND_ALTERNATIVES", "HOLD_HOTEL", "HOLD_TOUR", "REASSIGN_GUIDE", "REASSIGN_COACH", "CONFIRM_ALL"]
+}

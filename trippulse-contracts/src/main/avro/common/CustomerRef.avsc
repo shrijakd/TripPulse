@@ -1,0 +1,11 @@
+{
+  "type": "record",
+  "name": "CustomerRef",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "The minimum customer data the flow needs. Contact details stay in the CRM so PII does not spread across topics.",
+  "fields": [
+    { "name": "customerId", "type": "string" },
+    { "name": "displayName", "type": "string" },
+    { "name": "preferredLanguage", "type": "string", "default": "en", "doc": "BCP-47 language tag" }
+  ]
+}

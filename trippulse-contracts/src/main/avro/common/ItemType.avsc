@@ -1,0 +1,8 @@
+{
+  "type": "enum",
+  "name": "ItemType",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Kinds of itinerary item. UNKNOWN keeps older consumers alive when a new kind (e.g. TRAIN) is added.",
+  "symbols": ["UNKNOWN", "FLIGHT", "HOTEL", "TOUR", "GUIDE", "COACH"],
+  "default": "UNKNOWN"
+}

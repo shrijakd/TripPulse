@@ -1,0 +1,87 @@
+{
+  "type": "record",
+  "name": "DisruptionEvent",
+  "namespace": "com.trippulse.avro.disruption",
+  "doc": "A normalised disruption signal. Topic: disruptions.raw. Key: scope.key (the impact key), so every alert about the same flight/location/supplier lands on the same partition, in order.",
+  "fields": [
+    { "name": "eventId", "type": "string", "doc": "UUID assigned at ingestion. Idempotency key for every downstream consumer." },
+    { "name": "sourceEventId", "type": "string", "doc": "Identifier from the upstream feed, used to drop exact replays." },
+    {
+      "name": "source",
+      "type": {
+        "type": "enum",
+        "name": "DisruptionSource",
+        "symbols": ["UNKNOWN", "FLIGHT_STATUS_FEED", "WEATHER_FEED", "SUPPLIER_FEED", "SIMULATOR", "MANUAL"],
+        "default": "UNKNOWN"
+      }
+    },
+    { "name": "type", "type": "com.trippulse.avro.common.DisruptionType" },
+    {
+      "name": "scope",
+      "type": {
+        "type": "record",
+        "name": "ImpactScope",
+        "fields": [
+          {
+            "name": "scopeType",
+            "type": { "type": "enum", "name": "ScopeType", "symbols": ["FLIGHT", "LOCATION", "SUPPLIER"] }
+          },
+          { "name": "key", "type": "string", "doc": "Canonical impact key, e.g. FLT:BA0117:2026-12-07, LOC:FCO, SUP:HTL-ROMA-01" }
+        ]
+      }
+    },
+    { "name": "alertLevel", "type": "com.trippulse.avro.common.AlertLevel" },
+    { "name": "window", "type": "com.trippulse.avro.common.TimeWindow", "doc": "When the disruption is in effect." },
+    {
+      "name": "details",
+      "doc": "Source-specific facts. The AI writer may cite these and nothing else.",
+      "default": null,
+      "type": [
+        "null",
+        {
+          "type": "record",
+          "name": "FlightStatusDetails",
+          "fields": [
+            { "name": "flightNumber", "type": "string" },
+            { "name": "origin", "type": "string" },
+            { "name": "destination", "type": "string" },
+            { "name": "scheduledDeparture", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+            { "name": "estimatedDeparture", "type": ["null", { "type": "long", "logicalType": "timestamp-millis" }], "default": null },
+            { "name": "delayMinutes", "type": "int", "default": 0 }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "WeatherDetails",
+          "fields": [
+            {
+              "name": "phenomenon",
+              "type": {
+                "type": "enum",
+                "name": "WeatherPhenomenon",
+                "symbols": ["OTHER", "STORM", "SNOW", "FOG", "HEAT", "FLOOD", "HURRICANE"],
+                "default": "OTHER"
+              }
+            },
+            { "name": "headline", "type": "string", "default": "" },
+            { "name": "windSpeedKph", "type": ["null", "int"], "default": null }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "SupplierStatusDetails",
+          "fields": [
+            { "name": "supplierId", "type": "string" },
+            { "name": "supplierType", "type": "com.trippulse.avro.common.ItemType" },
+            { "name": "reason", "type": "string", "default": "" },
+            { "name": "reopensAt", "type": ["null", { "type": "long", "logicalType": "timestamp-millis" }], "default": null }
+          ]
+        }
+      ]
+    },
+    { "name": "delayMinutes", "type": "int", "default": 0, "doc": "Positive only for FLIGHT_DELAY." },
+    { "name": "description", "type": "string", "default": "" },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "When the source says it happened." },
+    { "name": "ingestedAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "When TripPulse received it. Start of the latency SLO clock." }
+  ]
+}

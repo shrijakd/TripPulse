@@ -1,0 +1,49 @@
+{
+  "type": "record",
+  "name": "RebookingOutcome",
+  "namespace": "com.trippulse.avro.saga",
+  "doc": "Terminal result of a saga. Topic: rebooking.outcomes. Key: bookingId. Contains every fact the AI communication service is allowed to use.",
+  "fields": [
+    { "name": "outcomeId", "type": "string" },
+    { "name": "sagaId", "type": "string" },
+    { "name": "bookingId", "type": "string" },
+    { "name": "impactId", "type": "string" },
+    { "name": "disruptionId", "type": "string" },
+    { "name": "disruptionType", "type": "com.trippulse.avro.common.DisruptionType" },
+    { "name": "disruptionScopeKey", "type": "string" },
+    { "name": "disruptionWindow", "type": "com.trippulse.avro.common.TimeWindow" },
+    { "name": "severityBand", "type": "com.trippulse.avro.common.SeverityBand" },
+    { "name": "status", "type": "com.trippulse.avro.common.RebookingOutcomeStatus" },
+    { "name": "customer", "type": "com.trippulse.avro.common.CustomerRef" },
+    {
+      "name": "changes",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "ItemChange",
+          "fields": [
+            { "name": "itemId", "type": "string" },
+            { "name": "itemType", "type": "com.trippulse.avro.common.ItemType" },
+            {
+              "name": "action",
+              "type": { "type": "enum", "name": "ChangeAction", "symbols": ["UNCHANGED", "REPLACED", "RESCHEDULED", "CANCELLED"] }
+            },
+            { "name": "originalSupplierId", "type": "string" },
+            { "name": "originalName", "type": "string" },
+            { "name": "originalWindow", "type": "com.trippulse.avro.common.TimeWindow" },
+            { "name": "newSupplierId", "type": ["null", "string"], "default": null },
+            { "name": "newName", "type": ["null", "string"], "default": null },
+            { "name": "newWindow", "type": ["null", "com.trippulse.avro.common.TimeWindow"], "default": null },
+            { "name": "newSupplierReference", "type": ["null", "string"], "default": null }
+          ]
+        }
+      },
+      "default": []
+    },
+    { "name": "failedStep", "type": ["null", "com.trippulse.avro.common.SagaStep"], "default": null },
+    { "name": "failureReason", "type": ["null", "string"], "default": null },
+    { "name": "disruptionIngestedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "decidedAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "decidedAt - disruptionIngestedAt is the p95 < 2s SLO." }
+  ]
+}

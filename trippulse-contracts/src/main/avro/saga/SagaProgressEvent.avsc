@@ -1,0 +1,26 @@
+{
+  "type": "record",
+  "name": "SagaProgressEvent",
+  "namespace": "com.trippulse.avro.saga",
+  "doc": "One step transition of a rebooking saga, published via the transactional outbox. Topic: rebooking.saga.progress. Key: bookingId. Drives the live dashboard.",
+  "fields": [
+    { "name": "eventId", "type": "string" },
+    { "name": "sagaId", "type": "string" },
+    { "name": "bookingId", "type": "string" },
+    { "name": "impactId", "type": "string" },
+    { "name": "step", "type": "com.trippulse.avro.common.SagaStep" },
+    {
+      "name": "stepStatus",
+      "type": {
+        "type": "enum",
+        "name": "StepStatus",
+        "symbols": ["STARTED", "SUCCEEDED", "FAILED", "SKIPPED", "COMPENSATING", "COMPENSATED"]
+      }
+    },
+    { "name": "sagaStatus", "type": "com.trippulse.avro.common.SagaStatus" },
+    { "name": "attempt", "type": "int", "default": 1 },
+    { "name": "detail", "type": ["null", "string"], "default": null },
+    { "name": "sequence", "type": "long", "doc": "Per-saga sequence number, so consumers can order and de-duplicate." },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

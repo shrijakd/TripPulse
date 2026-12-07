@@ -1,0 +1,39 @@
+{
+  "type": "record",
+  "name": "ImpactedBooking",
+  "namespace": "com.trippulse.avro.impact",
+  "doc": "One booking hit by one (de-duplicated) disruption. Topic: bookings.impacted. Key: bookingId, so every impact on a booking is handled in order by a single saga worker.",
+  "fields": [
+    { "name": "impactId", "type": "string", "doc": "Deterministic: derived from disruption dedup key, dedup window and bookingId, so replays produce the same id (idempotent downstream)." },
+    { "name": "bookingId", "type": "string" },
+    { "name": "bookingVersion", "type": "long", "doc": "Booking version the assessment was made against." },
+    { "name": "disruptionId", "type": "string" },
+    { "name": "disruptionType", "type": "com.trippulse.avro.common.DisruptionType" },
+    { "name": "impactKey", "type": "string" },
+    { "name": "alertLevel", "type": "com.trippulse.avro.common.AlertLevel" },
+    { "name": "disruptionWindow", "type": "com.trippulse.avro.common.TimeWindow" },
+    {
+      "name": "affectedItems",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "AffectedItem",
+          "fields": [
+            { "name": "itemId", "type": "string" },
+            { "name": "itemType", "type": "com.trippulse.avro.common.ItemType" },
+            { "name": "window", "type": "com.trippulse.avro.common.TimeWindow" },
+            { "name": "impactKind", "type": { "type": "enum", "name": "ImpactKind", "symbols": ["DIRECT", "KNOCK_ON"] } },
+            { "name": "reason", "type": "string" }
+          ]
+        }
+      }
+    },
+    { "name": "severityScore", "type": "int", "doc": "0-100" },
+    { "name": "severityBand", "type": "com.trippulse.avro.common.SeverityBand" },
+    { "name": "scoreFactors", "type": { "type": "array", "items": "string" }, "default": [] },
+    { "name": "mergedAlertCount", "type": "int", "default": 1, "doc": "How many raw alerts were folded into this impact by de-duplication." },
+    { "name": "disruptionIngestedAt", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Carried forward to measure end-to-end latency." },
+    { "name": "assessedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

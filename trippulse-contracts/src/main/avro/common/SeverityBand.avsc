@@ -1,0 +1,7 @@
+{
+  "type": "enum",
+  "name": "SeverityBand",
+  "namespace": "com.trippulse.avro.common",
+  "symbols": ["LOW", "MEDIUM", "HIGH", "CRITICAL"],
+  "default": "MEDIUM"
+}

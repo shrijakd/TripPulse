@@ -1,0 +1,7 @@
+{
+  "type": "enum",
+  "name": "SagaStatus",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Lifecycle of one rebooking saga. COMPLETED, COMPENSATED, FAILED and REJECTED are terminal.",
+  "symbols": ["STARTED", "RUNNING", "AWAITING_APPROVAL", "COMPENSATING", "COMPLETED", "COMPENSATED", "FAILED", "REJECTED"]
+}

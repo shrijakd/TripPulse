@@ -1,0 +1,42 @@
+{
+  "type": "record",
+  "name": "BookingItinerary",
+  "namespace": "com.trippulse.avro.booking",
+  "doc": "Latest state of one booking. Topic: bookings.itinerary (log-compacted). Key: bookingId. A null value (tombstone) deletes the booking from the impact engine's state.",
+  "fields": [
+    { "name": "bookingId", "type": "string" },
+    { "name": "version", "type": "long", "doc": "Monotonic version. Consumers drop updates older than what they hold." },
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "BookingStatus",
+        "symbols": ["CONFIRMED", "DISRUPTED", "REBOOKING", "REBOOKED", "CANCELLED", "COMPLETED"],
+        "default": "CONFIRMED"
+      }
+    },
+    { "name": "customer", "type": "com.trippulse.avro.common.CustomerRef" },
+    {
+      "name": "items",
+      "type": {
+        "type": "array",
+        "items": {
+          "type": "record",
+          "name": "ItineraryItem",
+          "fields": [
+            { "name": "itemId", "type": "string" },
+            { "name": "itemType", "type": "com.trippulse.avro.common.ItemType" },
+            { "name": "supplierId", "type": "string" },
+            { "name": "name", "type": "string", "doc": "Hotel name, tour title, etc. A fact for customer messages." },
+            { "name": "locationCode", "type": "string", "doc": "IATA code. For flights, the origin." },
+            { "name": "destinationCode", "type": ["null", "string"], "default": null, "doc": "Flights only." },
+            { "name": "flightNumber", "type": ["null", "string"], "default": null, "doc": "Flights only." },
+            { "name": "window", "type": "com.trippulse.avro.common.TimeWindow" },
+            { "name": "supplierReference", "type": "string", "default": "" }
+          ]
+        }
+      }
+    },
+    { "name": "updatedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

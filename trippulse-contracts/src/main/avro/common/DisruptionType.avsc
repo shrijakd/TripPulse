@@ -1,0 +1,8 @@
+{
+  "type": "enum",
+  "name": "DisruptionType",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "UNKNOWN is the enum default: a consumer on an older schema maps symbols it does not know to UNKNOWN instead of failing, and routes the record to its dead-letter topic.",
+  "symbols": ["UNKNOWN", "FLIGHT_DELAY", "FLIGHT_CANCELLATION", "SEVERE_WEATHER", "AIRPORT_CLOSURE", "SUPPLIER_CLOSURE"],
+  "default": "UNKNOWN"
+}

@@ -1,0 +1,47 @@
+{
+  "type": "record",
+  "name": "CommunicationGenerated",
+  "namespace": "com.trippulse.avro.comms",
+  "doc": "Customer message and agent summary for one saga outcome. Topic: comms.generated. Key: bookingId.",
+  "fields": [
+    { "name": "messageId", "type": "string", "doc": "Deterministic per outcomeId, so a redelivered outcome does not produce a second message." },
+    { "name": "outcomeId", "type": "string" },
+    { "name": "sagaId", "type": "string" },
+    { "name": "bookingId", "type": "string" },
+    { "name": "outcomeStatus", "type": "com.trippulse.avro.common.RebookingOutcomeStatus" },
+    {
+      "name": "customerMessage",
+      "type": {
+        "type": "record",
+        "name": "CustomerMessage",
+        "fields": [
+          { "name": "channel", "type": { "type": "enum", "name": "Channel", "symbols": ["EMAIL", "SMS", "PUSH"], "default": "EMAIL" } },
+          { "name": "language", "type": "string" },
+          { "name": "subject", "type": "string" },
+          { "name": "body", "type": "string" }
+        ]
+      }
+    },
+    {
+      "name": "agentSummary",
+      "type": {
+        "type": "record",
+        "name": "AgentSummary",
+        "fields": [
+          { "name": "headline", "type": "string" },
+          { "name": "summary", "type": "string" },
+          { "name": "recommendedActions", "type": { "type": "array", "items": "string" }, "default": [] },
+          { "name": "riskFlags", "type": { "type": "array", "items": "string" }, "default": [] }
+        ]
+      }
+    },
+    {
+      "name": "generationMode",
+      "type": { "type": "enum", "name": "GenerationMode", "symbols": ["LLM", "FALLBACK_TEMPLATE"] },
+      "doc": "FALLBACK_TEMPLATE when the LLM failed, timed out, or its output broke a guardrail."
+    },
+    { "name": "model", "type": ["null", "string"], "default": null },
+    { "name": "guardrailViolations", "type": { "type": "array", "items": "string" }, "default": [] },
+    { "name": "generatedAt", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

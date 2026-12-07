@@ -1,0 +1,10 @@
+{
+  "type": "record",
+  "name": "TimeWindow",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Half-open interval [start, end) in UTC.",
+  "fields": [
+    { "name": "start", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "end", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}

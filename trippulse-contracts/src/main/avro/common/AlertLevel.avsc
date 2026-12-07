@@ -1,0 +1,8 @@
+{
+  "type": "enum",
+  "name": "AlertLevel",
+  "namespace": "com.trippulse.avro.common",
+  "doc": "Severity reported by the source feed.",
+  "symbols": ["LOW", "MODERATE", "HIGH", "CRITICAL"],
+  "default": "MODERATE"
+}
