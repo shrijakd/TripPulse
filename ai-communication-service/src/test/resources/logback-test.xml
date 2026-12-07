@@ -1,0 +1,12 @@
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+    <logger name="org.apache.kafka" level="WARN"/>
+    <logger name="io.confluent" level="WARN"/>
+    <!-- On Windows Kafka Streams cannot set POSIX permissions on its state directory and logs an
+         ERROR for every test; harmless, and it never happens in the Linux containers. -->
+    <logger name="org.apache.kafka.streams.processor.internals.StateDirectory" level="OFF"/>
+</configuration>
