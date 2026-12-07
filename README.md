@@ -5,10 +5,10 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 4 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
-> ingestion service with its scenario simulator, the Kafka Streams impact engine, and the
-> rebooking saga with its supplier adapters. AI communication and the ops dashboard arrive in
-> phases 5 and 6.
+> **Status: Phase 5 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
+> ingestion service with its scenario simulator, the Kafka Streams impact engine, the rebooking
+> saga with its supplier adapters, and the AI communication service. The ops dashboard arrives in
+> phase 6.
 
 ## Architecture (target)
 
@@ -36,6 +36,7 @@ flowchart LR
 | `impact-engine/` | Kafka Streams: booking index by impact key, alert de-duplication into episodes, two-way disruption/booking matching, exactly-once `bookings.impacted`. |
 | `rebooking-orchestrator/` | Saga per impact: find alternatives, approval gate, hold, confirm, cancel originals, compensation. Postgres saga store + transactional outbox, Redis idempotency and booking locks, DLT. |
 | `supplier-adapters/` | One API for hotel, tour, guide and coach suppliers (simulated, deterministic), each behind its own Resilience4j retry, circuit breaker and bulkhead. Chaos switches for demos. |
+| `ai-communication-service/` | A customer message and an agent summary per saga outcome. Spring AI (Anthropic, OpenAI or Ollama, or none), prompt templates, structured output, deterministic guardrails, a multilingual fallback template, a Postgres message log. |
 | `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
 | `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
 | `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
@@ -66,6 +67,7 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 | impact-engine | http://localhost:18102 (`/api/v1/impact/episodes`, `/actuator/health`) |
 | rebooking-orchestrator | http://localhost:18103 (`/api/v1/sagas`, `/actuator/health`) |
 | supplier-adapters | http://localhost:18104 (`/api/v1/chaos`, `/actuator/circuitbreakers`) |
+| ai-communication-service | http://localhost:18105 (`/api/v1/communications`, `/api/v1/communications/llm`) |
 
 Host ports are offset from the defaults so TripPulse can run next to other local projects.
 Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
@@ -203,6 +205,93 @@ stateDiagram-v2
     COMPENSATING --> FAILED: an original was already cancelled (manual review)
 ```
 
+## Try it: customer messages and agent summaries
+
+The AI communication service reads every `rebooking.outcomes` record. For each outcome it writes
+two things: a customer email in the customer's language, and a short summary for the travel
+agent. It stores both, then publishes them to `comms.generated`. Outcomes where nothing changed
+(`NO_ACTION_NEEDED`) get no message. With the sagas above already run:
+
+```bash
+# Which LLM is in use, and the state of its circuit breaker
+curl localhost:18105/api/v1/communications/llm
+
+# Latest messages, or those for one booking
+curl "localhost:18105/api/v1/communications?limit=20"
+curl "localhost:18105/api/v1/communications?bookingId=BK-00279"
+
+# Counts by mode, fallback reason, guardrail rule and outcome
+curl localhost:18105/api/v1/communications/stats
+
+# Dry run: the fact sheet the LLM would see, and the message it would get. Nothing is stored.
+# (sample body in http/ai-communication.http)
+curl -X POST localhost:18105/api/v1/communications/preview -H 'Content-Type: application/json' -d @outcome.json
+```
+
+**No API key needed.** The default provider is `none`, so every message comes from a fixed
+template with `fallbackReason: LLM_DISABLED`. The templates cover English, Spanish, German,
+French and Italian, and every template passes the same guardrails as LLM output. Here is a
+real customer email from the storm run:
+
+```text
+Dear Grace,
+
+Your trip is affected by a flight delay from 2026-12-07 16:00 UTC until 2026-12-07 19:30 UTC.
+
+To keep your trip on track, we have made these changes, all confirmed with the suppliers:
+- Coach: Fiumicino airport transfer, 2026-12-08 03:00 UTC to 2026-12-08 04:00 UTC (confirmation CNF-C-E34DB254E9)
+- Hotel: Navona Suites, 2026-12-08 02:30 UTC to 2026-12-10 10:00 UTC (confirmation CNF-H-A7F8C7F039)
+```
+
+The agent summary for the same booking reads
+`REBOOKED: booking BK-00279, flight delay (critical severity)`, with risk flags
+`NEW_TIME_DIFFERS` and `CRITICAL_SEVERITY`. Code computes the risk flags; the LLM never does.
+
+**Use Claude (or another LLM).** Put these in `.env` (never commit a real key), then run
+`docker compose up -d ai-communication-service`:
+
+```bash
+TRIPPULSE_LLM_PROVIDER=anthropic   # or openai, ollama
+ANTHROPIC_API_KEY=sk-ant-...
+ANTHROPIC_MODEL=claude-opus-5-5
+```
+
+The model sees only a fact sheet built from the outcome, and it must answer in a fixed JSON
+shape. Before a draft is used, code checks it against rules that do not depend on the LLM:
+- every number, clock time and confirmation reference must appear in the facts;
+- no prices, refunds, vouchers or compensation, in any of the 5 languages;
+- no phone numbers, emails or links;
+- no claim that the trip changed unless the outcome is `REBOOKED`;
+- the customer's name and every new arrangement must be mentioned.
+
+A draft that breaks any rule is thrown away and the template is sent instead. The rule that
+failed is recorded (`fallbackReason: GUARDRAIL_VIOLATION`, `guardrailViolations: [...]`). A
+timeout (30 s), an LLM error, unparseable output or an open circuit breaker also fall back to
+the template. The customer always gets a message.
+
+Measured on the storm plus chaos runs: `rebooking.outcomes` held 3394 records. Of these, 2490
+were `NO_ACTION_NEEDED` and were skipped. The other 904 each got exactly one message: 895
+`REBOOKED`, 8 `ROLLED_BACK` and 1 `REJECTED`, written in en, it, de, fr and es. The
+`rebooking.outcomes.DLT` topic stayed empty. A replayed outcome is not drafted again: the stored
+message is republished with the same `messageId`.
+
+```mermaid
+flowchart LR
+    O[rebooking.outcomes] --> S{NO_ACTION_NEEDED?}
+    S -- yes --> X[skip]
+    S -- no --> D{already stored?}
+    D -- yes --> P
+    D -- no --> F[fact sheet]
+    F --> L{LLM enabled and breaker closed?}
+    L -- no --> T[template]
+    L -- yes --> M[LLM draft, JSON] --> G{guardrails pass?}
+    G -- yes --> W[LLM message]
+    G -- no --> T
+    W --> DB[(Postgres log)]
+    T --> DB
+    DB --> P[comms.generated]
+```
+
 ## Domain model
 
 ```
@@ -254,6 +343,7 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0007](docs/adr/0007-impact-engine-topology.md): impact engine: two-way join on a co-partitioned booking index, alert episodes, exactly-once
 - [ADR 0008](docs/adr/0008-rebooking-saga-and-outbox.md): rebooking: orchestrated saga, transactional outbox, per-booking ordering, approval gate
 - [ADR 0009](docs/adr/0009-supplier-adapters-and-resilience4j.md): supplier adapters: one API, per-type Resilience4j, built-in chaos
+- [ADR 0010](docs/adr/0010-ai-communication-guardrails-and-fallback.md): AI communication: facts-only prompts, deterministic guardrails, a template that always works
 
 ## Roadmap
 
@@ -261,6 +351,6 @@ deliberate, compatible schema change, refresh the snapshots:
 2. ✅ ingestion-service and scenario simulator
 3. ✅ impact-engine (Kafka Streams) with topology tests
 4. ✅ Saga orchestrator, supplier adapters, compensation
-5. Spring AI communication service
+5. ✅ Spring AI communication service
 6. Ops dashboard over WebSocket
 7. Observability, load test, Helm chart, final README
