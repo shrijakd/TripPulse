@@ -1,0 +1,150 @@
+{
+  "type" : "record",
+  "name" : "BookingItinerary",
+  "namespace" : "com.trippulse.avro.booking",
+  "doc" : "Latest state of one booking. Topic: bookings.itinerary (log-compacted). Key: bookingId. A null value (tombstone) deletes the booking from the impact engine's state.",
+  "fields" : [ {
+    "name" : "bookingId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "version",
+    "type" : "long",
+    "doc" : "Monotonic version. Consumers drop updates older than what they hold."
+  }, {
+    "name" : "status",
+    "type" : {
+      "type" : "enum",
+      "name" : "BookingStatus",
+      "symbols" : [ "CONFIRMED", "DISRUPTED", "REBOOKING", "REBOOKED", "CANCELLED", "COMPLETED" ],
+      "default" : "CONFIRMED"
+    }
+  }, {
+    "name" : "customer",
+    "type" : {
+      "type" : "record",
+      "name" : "CustomerRef",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "The minimum customer data the flow needs. Contact details stay in the CRM so PII does not spread across topics.",
+      "fields" : [ {
+        "name" : "customerId",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "displayName",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "preferredLanguage",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "BCP-47 language tag",
+        "default" : "en"
+      } ]
+    }
+  }, {
+    "name" : "items",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "ItineraryItem",
+        "fields" : [ {
+          "name" : "itemId",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "itemType",
+          "type" : {
+            "type" : "enum",
+            "name" : "ItemType",
+            "namespace" : "com.trippulse.avro.common",
+            "doc" : "Kinds of itinerary item. UNKNOWN keeps older consumers alive when a new kind (e.g. TRAIN) is added.",
+            "symbols" : [ "UNKNOWN", "FLIGHT", "HOTEL", "TOUR", "GUIDE", "COACH" ],
+            "default" : "UNKNOWN"
+          }
+        }, {
+          "name" : "supplierId",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "name",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          },
+          "doc" : "Hotel name, tour title, etc. A fact for customer messages."
+        }, {
+          "name" : "locationCode",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          },
+          "doc" : "IATA code. For flights, the origin."
+        }, {
+          "name" : "destinationCode",
+          "type" : [ "null", {
+            "type" : "string",
+            "avro.java.string" : "String"
+          } ],
+          "doc" : "Flights only.",
+          "default" : null
+        }, {
+          "name" : "flightNumber",
+          "type" : [ "null", {
+            "type" : "string",
+            "avro.java.string" : "String"
+          } ],
+          "doc" : "Flights only.",
+          "default" : null
+        }, {
+          "name" : "window",
+          "type" : {
+            "type" : "record",
+            "name" : "TimeWindow",
+            "namespace" : "com.trippulse.avro.common",
+            "doc" : "Half-open interval [start, end) in UTC.",
+            "fields" : [ {
+              "name" : "start",
+              "type" : {
+                "type" : "long",
+                "logicalType" : "timestamp-millis"
+              }
+            }, {
+              "name" : "end",
+              "type" : {
+                "type" : "long",
+                "logicalType" : "timestamp-millis"
+              }
+            } ]
+          }
+        }, {
+          "name" : "supplierReference",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          },
+          "default" : ""
+        } ]
+      }
+    }
+  }, {
+    "name" : "updatedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    }
+  } ]
+}

@@ -1,0 +1,77 @@
+{
+  "type" : "record",
+  "name" : "SagaProgressEvent",
+  "namespace" : "com.trippulse.avro.saga",
+  "doc" : "One step transition of a rebooking saga, published via the transactional outbox. Topic: rebooking.saga.progress. Key: bookingId. Drives the live dashboard.",
+  "fields" : [ {
+    "name" : "eventId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "sagaId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "bookingId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "impactId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "step",
+    "type" : {
+      "type" : "enum",
+      "name" : "SagaStep",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Forward steps of the rebooking saga, in execution order. Compensation runs them in reverse.",
+      "symbols" : [ "FIND_ALTERNATIVES", "HOLD_HOTEL", "HOLD_TOUR", "REASSIGN_GUIDE", "REASSIGN_COACH", "CONFIRM_ALL" ]
+    }
+  }, {
+    "name" : "stepStatus",
+    "type" : {
+      "type" : "enum",
+      "name" : "StepStatus",
+      "symbols" : [ "STARTED", "SUCCEEDED", "FAILED", "SKIPPED", "COMPENSATING", "COMPENSATED" ]
+    }
+  }, {
+    "name" : "sagaStatus",
+    "type" : {
+      "type" : "enum",
+      "name" : "SagaStatus",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Lifecycle of one rebooking saga. COMPLETED, COMPENSATED, FAILED and REJECTED are terminal.",
+      "symbols" : [ "STARTED", "RUNNING", "AWAITING_APPROVAL", "COMPENSATING", "COMPLETED", "COMPENSATED", "FAILED", "REJECTED" ]
+    }
+  }, {
+    "name" : "attempt",
+    "type" : "int",
+    "default" : 1
+  }, {
+    "name" : "detail",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "sequence",
+    "type" : "long",
+    "doc" : "Per-saga sequence number, so consumers can order and de-duplicate."
+  }, {
+    "name" : "occurredAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    }
+  } ]
+}

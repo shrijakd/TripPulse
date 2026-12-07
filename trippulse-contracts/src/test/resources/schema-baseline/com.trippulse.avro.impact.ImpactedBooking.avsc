@@ -1,0 +1,160 @@
+{
+  "type" : "record",
+  "name" : "ImpactedBooking",
+  "namespace" : "com.trippulse.avro.impact",
+  "doc" : "One booking hit by one (de-duplicated) disruption. Topic: bookings.impacted. Key: bookingId, so every impact on a booking is handled in order by a single saga worker.",
+  "fields" : [ {
+    "name" : "impactId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    },
+    "doc" : "Deterministic: derived from disruption dedup key, dedup window and bookingId, so replays produce the same id (idempotent downstream)."
+  }, {
+    "name" : "bookingId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "bookingVersion",
+    "type" : "long",
+    "doc" : "Booking version the assessment was made against."
+  }, {
+    "name" : "disruptionId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "disruptionType",
+    "type" : {
+      "type" : "enum",
+      "name" : "DisruptionType",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "UNKNOWN is the enum default: a consumer on an older schema maps symbols it does not know to UNKNOWN instead of failing, and routes the record to its dead-letter topic.",
+      "symbols" : [ "UNKNOWN", "FLIGHT_DELAY", "FLIGHT_CANCELLATION", "SEVERE_WEATHER", "AIRPORT_CLOSURE", "SUPPLIER_CLOSURE" ],
+      "default" : "UNKNOWN"
+    }
+  }, {
+    "name" : "impactKey",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "alertLevel",
+    "type" : {
+      "type" : "enum",
+      "name" : "AlertLevel",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Severity reported by the source feed.",
+      "symbols" : [ "LOW", "MODERATE", "HIGH", "CRITICAL" ],
+      "default" : "MODERATE"
+    }
+  }, {
+    "name" : "disruptionWindow",
+    "type" : {
+      "type" : "record",
+      "name" : "TimeWindow",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Half-open interval [start, end) in UTC.",
+      "fields" : [ {
+        "name" : "start",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-millis"
+        }
+      }, {
+        "name" : "end",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-millis"
+        }
+      } ]
+    }
+  }, {
+    "name" : "affectedItems",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "AffectedItem",
+        "fields" : [ {
+          "name" : "itemId",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "itemType",
+          "type" : {
+            "type" : "enum",
+            "name" : "ItemType",
+            "namespace" : "com.trippulse.avro.common",
+            "doc" : "Kinds of itinerary item. UNKNOWN keeps older consumers alive when a new kind (e.g. TRAIN) is added.",
+            "symbols" : [ "UNKNOWN", "FLIGHT", "HOTEL", "TOUR", "GUIDE", "COACH" ],
+            "default" : "UNKNOWN"
+          }
+        }, {
+          "name" : "window",
+          "type" : "com.trippulse.avro.common.TimeWindow"
+        }, {
+          "name" : "impactKind",
+          "type" : {
+            "type" : "enum",
+            "name" : "ImpactKind",
+            "symbols" : [ "DIRECT", "KNOCK_ON" ]
+          }
+        }, {
+          "name" : "reason",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        } ]
+      }
+    }
+  }, {
+    "name" : "severityScore",
+    "type" : "int",
+    "doc" : "0-100"
+  }, {
+    "name" : "severityBand",
+    "type" : {
+      "type" : "enum",
+      "name" : "SeverityBand",
+      "namespace" : "com.trippulse.avro.common",
+      "symbols" : [ "LOW", "MEDIUM", "HIGH", "CRITICAL" ],
+      "default" : "MEDIUM"
+    }
+  }, {
+    "name" : "scoreFactors",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string",
+        "avro.java.string" : "String"
+      }
+    },
+    "default" : [ ]
+  }, {
+    "name" : "mergedAlertCount",
+    "type" : "int",
+    "doc" : "How many raw alerts were folded into this impact by de-duplication.",
+    "default" : 1
+  }, {
+    "name" : "disruptionIngestedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    },
+    "doc" : "Carried forward to measure end-to-end latency."
+  }, {
+    "name" : "assessedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    }
+  } ]
+}

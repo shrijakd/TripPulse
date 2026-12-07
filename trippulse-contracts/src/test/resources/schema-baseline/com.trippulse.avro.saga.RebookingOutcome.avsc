@@ -1,0 +1,225 @@
+{
+  "type" : "record",
+  "name" : "RebookingOutcome",
+  "namespace" : "com.trippulse.avro.saga",
+  "doc" : "Terminal result of a saga. Topic: rebooking.outcomes. Key: bookingId. Contains every fact the AI communication service is allowed to use.",
+  "fields" : [ {
+    "name" : "outcomeId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "sagaId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "bookingId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "impactId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "disruptionId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "disruptionType",
+    "type" : {
+      "type" : "enum",
+      "name" : "DisruptionType",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "UNKNOWN is the enum default: a consumer on an older schema maps symbols it does not know to UNKNOWN instead of failing, and routes the record to its dead-letter topic.",
+      "symbols" : [ "UNKNOWN", "FLIGHT_DELAY", "FLIGHT_CANCELLATION", "SEVERE_WEATHER", "AIRPORT_CLOSURE", "SUPPLIER_CLOSURE" ],
+      "default" : "UNKNOWN"
+    }
+  }, {
+    "name" : "disruptionScopeKey",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "disruptionWindow",
+    "type" : {
+      "type" : "record",
+      "name" : "TimeWindow",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Half-open interval [start, end) in UTC.",
+      "fields" : [ {
+        "name" : "start",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-millis"
+        }
+      }, {
+        "name" : "end",
+        "type" : {
+          "type" : "long",
+          "logicalType" : "timestamp-millis"
+        }
+      } ]
+    }
+  }, {
+    "name" : "severityBand",
+    "type" : {
+      "type" : "enum",
+      "name" : "SeverityBand",
+      "namespace" : "com.trippulse.avro.common",
+      "symbols" : [ "LOW", "MEDIUM", "HIGH", "CRITICAL" ],
+      "default" : "MEDIUM"
+    }
+  }, {
+    "name" : "status",
+    "type" : {
+      "type" : "enum",
+      "name" : "RebookingOutcomeStatus",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Final result of a saga as the customer experiences it. The saga is all-or-nothing, so there is no partial rebooking.",
+      "symbols" : [ "REBOOKED", "ROLLED_BACK", "MANUAL_REVIEW", "REJECTED", "NO_ACTION_NEEDED" ]
+    }
+  }, {
+    "name" : "customer",
+    "type" : {
+      "type" : "record",
+      "name" : "CustomerRef",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "The minimum customer data the flow needs. Contact details stay in the CRM so PII does not spread across topics.",
+      "fields" : [ {
+        "name" : "customerId",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "displayName",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "preferredLanguage",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        },
+        "doc" : "BCP-47 language tag",
+        "default" : "en"
+      } ]
+    }
+  }, {
+    "name" : "changes",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "record",
+        "name" : "ItemChange",
+        "fields" : [ {
+          "name" : "itemId",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "itemType",
+          "type" : {
+            "type" : "enum",
+            "name" : "ItemType",
+            "namespace" : "com.trippulse.avro.common",
+            "doc" : "Kinds of itinerary item. UNKNOWN keeps older consumers alive when a new kind (e.g. TRAIN) is added.",
+            "symbols" : [ "UNKNOWN", "FLIGHT", "HOTEL", "TOUR", "GUIDE", "COACH" ],
+            "default" : "UNKNOWN"
+          }
+        }, {
+          "name" : "action",
+          "type" : {
+            "type" : "enum",
+            "name" : "ChangeAction",
+            "symbols" : [ "UNCHANGED", "REPLACED", "RESCHEDULED", "CANCELLED" ]
+          }
+        }, {
+          "name" : "originalSupplierId",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "originalName",
+          "type" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        }, {
+          "name" : "originalWindow",
+          "type" : "com.trippulse.avro.common.TimeWindow"
+        }, {
+          "name" : "newSupplierId",
+          "type" : [ "null", {
+            "type" : "string",
+            "avro.java.string" : "String"
+          } ],
+          "default" : null
+        }, {
+          "name" : "newName",
+          "type" : [ "null", {
+            "type" : "string",
+            "avro.java.string" : "String"
+          } ],
+          "default" : null
+        }, {
+          "name" : "newWindow",
+          "type" : [ "null", "com.trippulse.avro.common.TimeWindow" ],
+          "default" : null
+        }, {
+          "name" : "newSupplierReference",
+          "type" : [ "null", {
+            "type" : "string",
+            "avro.java.string" : "String"
+          } ],
+          "default" : null
+        } ]
+      }
+    },
+    "default" : [ ]
+  }, {
+    "name" : "failedStep",
+    "type" : [ "null", {
+      "type" : "enum",
+      "name" : "SagaStep",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Forward steps of the rebooking saga, in execution order. Compensation runs them in reverse.",
+      "symbols" : [ "FIND_ALTERNATIVES", "HOLD_HOTEL", "HOLD_TOUR", "REASSIGN_GUIDE", "REASSIGN_COACH", "CONFIRM_ALL" ]
+    } ],
+    "default" : null
+  }, {
+    "name" : "failureReason",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "disruptionIngestedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    }
+  }, {
+    "name" : "decidedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    },
+    "doc" : "decidedAt - disruptionIngestedAt is the p95 < 2s SLO."
+  } ]
+}

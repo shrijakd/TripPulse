@@ -1,0 +1,144 @@
+{
+  "type" : "record",
+  "name" : "CommunicationGenerated",
+  "namespace" : "com.trippulse.avro.comms",
+  "doc" : "Customer message and agent summary for one saga outcome. Topic: comms.generated. Key: bookingId.",
+  "fields" : [ {
+    "name" : "messageId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    },
+    "doc" : "Deterministic per outcomeId, so a redelivered outcome does not produce a second message."
+  }, {
+    "name" : "outcomeId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "sagaId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "bookingId",
+    "type" : {
+      "type" : "string",
+      "avro.java.string" : "String"
+    }
+  }, {
+    "name" : "outcomeStatus",
+    "type" : {
+      "type" : "enum",
+      "name" : "RebookingOutcomeStatus",
+      "namespace" : "com.trippulse.avro.common",
+      "doc" : "Final result of a saga as the customer experiences it. The saga is all-or-nothing, so there is no partial rebooking.",
+      "symbols" : [ "REBOOKED", "ROLLED_BACK", "MANUAL_REVIEW", "REJECTED", "NO_ACTION_NEEDED" ]
+    }
+  }, {
+    "name" : "customerMessage",
+    "type" : {
+      "type" : "record",
+      "name" : "CustomerMessage",
+      "fields" : [ {
+        "name" : "channel",
+        "type" : {
+          "type" : "enum",
+          "name" : "Channel",
+          "symbols" : [ "EMAIL", "SMS", "PUSH" ],
+          "default" : "EMAIL"
+        }
+      }, {
+        "name" : "language",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "subject",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "body",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      } ]
+    }
+  }, {
+    "name" : "agentSummary",
+    "type" : {
+      "type" : "record",
+      "name" : "AgentSummary",
+      "fields" : [ {
+        "name" : "headline",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "summary",
+        "type" : {
+          "type" : "string",
+          "avro.java.string" : "String"
+        }
+      }, {
+        "name" : "recommendedActions",
+        "type" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        },
+        "default" : [ ]
+      }, {
+        "name" : "riskFlags",
+        "type" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string",
+            "avro.java.string" : "String"
+          }
+        },
+        "default" : [ ]
+      } ]
+    }
+  }, {
+    "name" : "generationMode",
+    "type" : {
+      "type" : "enum",
+      "name" : "GenerationMode",
+      "symbols" : [ "LLM", "FALLBACK_TEMPLATE" ]
+    },
+    "doc" : "FALLBACK_TEMPLATE when the LLM failed, timed out, or its output broke a guardrail."
+  }, {
+    "name" : "model",
+    "type" : [ "null", {
+      "type" : "string",
+      "avro.java.string" : "String"
+    } ],
+    "default" : null
+  }, {
+    "name" : "guardrailViolations",
+    "type" : {
+      "type" : "array",
+      "items" : {
+        "type" : "string",
+        "avro.java.string" : "String"
+      }
+    },
+    "default" : [ ]
+  }, {
+    "name" : "generatedAt",
+    "type" : {
+      "type" : "long",
+      "logicalType" : "timestamp-millis"
+    }
+  } ]
+}
