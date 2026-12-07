@@ -5,8 +5,9 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 2 of 7 complete.** Domain model, Avro contracts, local infrastructure, and the
-> ingestion service with its scenario simulator. The remaining services arrive in phases 3 to 6.
+> **Status: Phase 3 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
+> ingestion service with its scenario simulator, and the Kafka Streams impact engine. The
+> remaining services arrive in phases 4 to 6.
 
 ## Architecture (target)
 
@@ -31,6 +32,7 @@ flowchart LR
 | `trippulse-domain/` | Shared kernel. Value objects and pure business rules (`ImpactAnalyzer`, `SeverityScorer`). Plain Java 21, no framework. |
 | `trippulse-contracts/` | Avro schemas and generated classes, topic and header names. Every service depends on this. |
 | `ingestion-service/` | Feed webhooks and poller, normalisation, Redis replay guard, scenario simulator, demo booking seeder. |
+| `impact-engine/` | Kafka Streams: booking index by impact key, alert de-duplication into episodes, two-way disruption/booking matching, exactly-once `bookings.impacted`. |
 | `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
 | `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
 | `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
@@ -58,6 +60,7 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 | PostgreSQL | `localhost:15432`, admin `trippulse_admin` / `trippulse_admin` |
 | Redis | `localhost:16379` |
 | ingestion-service | http://localhost:18101 (`/actuator/health`, `/actuator/prometheus`) |
+| impact-engine | http://localhost:18102 (`/api/v1/impact/episodes`, `/actuator/health`) |
 
 ## Try it: ingest disruptions
 
@@ -85,6 +88,39 @@ and `bookings.itinerary`. More requests, including webhook payloads, are in
 Feed webhooks: `POST /api/v1/feeds/{flight-status|weather-alerts|supplier-status}`.
 202 = published, 200 = duplicate or nothing to act on, 400 = malformed (with the reason),
 503 + `Retry-After` = event bus unavailable, retry.
+
+## Try it: see which bookings are hit
+
+With bookings seeded and the storm played (above), the impact engine has already matched every
+alert against every booking:
+
+```bash
+# Alert episodes: 10 storm alerts fold into 5 episodes (alertCount shows the re-issues)
+curl localhost:18102/api/v1/impact/episodes
+
+# How many trips are watched under an airport
+curl "localhost:18102/api/v1/impact/index/LOC:FCO?limit=5"
+```
+
+In Kafka UI, `bookings.impacted` holds one record per booking hit, keyed by booking id. Each
+record lists the affected items: DIRECT (the flight itself), or KNOCK_ON (the coach, hotel
+check-in or tour the traveller can no longer reach). Each also has a 0-100 severity score and
+the rules that produced it. Re-issued warnings add nothing; an escalation (the delay grows by 30
+min or more, the level rises, or the closure is extended) produces a fresh assessment.
+More requests: [http/impact-engine.http](http/impact-engine.http).
+
+```mermaid
+flowchart LR
+    b[bookings.itinerary<br/>key bookingId] --> bi[BookingIndexer]
+    bi -- "repartition by impact key<br/>(same hash as disruptions.raw)" --> bw[BookingIndexWriter]
+    d[disruptions.raw<br/>key impact key] --> p[DisruptionParser]
+    p -- invalid --> dlt[disruptions.raw.DLT]
+    p -- valid --> da[DisruptionAssessor]
+    bw <--> s[(booking-index<br/>alert-episodes)]
+    da <--> s
+    bw --> out[bookings.impacted<br/>key bookingId]
+    da --> out
+```
 
 Host ports are offset from the defaults so TripPulse can run next to other local projects.
 Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
@@ -138,12 +174,13 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0004](docs/adr/0004-impact-keys-and-severity-scoring.md): impact keys and rule-based severity scoring
 - [ADR 0005](docs/adr/0005-database-per-service-and-redis-usage.md): database per service; what Redis is for
 - [ADR 0006](docs/adr/0006-ingestion-edge-design.md): ingestion edge: one pipeline, deterministic ids, fail-open replay guard
+- [ADR 0007](docs/adr/0007-impact-engine-topology.md): impact engine: two-way join on a co-partitioned booking index, alert episodes, exactly-once
 
 ## Roadmap
 
 1. ✅ Domain model, Avro schemas, Docker Compose infrastructure
 2. ✅ ingestion-service and scenario simulator
-3. impact-engine (Kafka Streams) with topology tests
+3. ✅ impact-engine (Kafka Streams) with topology tests
 4. Saga orchestrator, supplier adapters, compensation
 5. Spring AI communication service
 6. Ops dashboard over WebSocket
