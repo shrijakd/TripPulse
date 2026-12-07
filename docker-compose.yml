@@ -176,6 +176,56 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
 
+  # One API in front of every hotel, tour, guide and coach supplier (simulated here), each type
+  # behind its own Resilience4j circuit breaker, retry and bulkhead. Chaos switch: /api/v1/chaos
+  supplier-adapters:
+    build:
+      context: .
+      args:
+        MODULE: supplier-adapters
+    image: trippulse/supplier-adapters:local
+    container_name: trippulse-supplier-adapters
+    ports:
+      - "${SUPPLIER_ADAPTERS_HOST_PORT:-18104}:8080"
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
+  # Runs one rebooking saga per impact: Postgres for saga state and the outbox, Redis for
+  # idempotency and per-booking locks, Kafka in (bookings.impacted) and out (progress, outcomes).
+  rebooking-orchestrator:
+    build:
+      context: .
+      args:
+        MODULE: rebooking-orchestrator
+    image: trippulse/rebooking-orchestrator:local
+    container_name: trippulse-rebooking-orchestrator
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      supplier-adapters:
+        condition: service_healthy
+    ports:
+      - "${ORCHESTRATOR_HOST_PORT:-18103}:8080"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_PASSWORD: ${SERVICE_DB_PASSWORD:-trippulse}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      SUPPLIER_ADAPTERS_URL: http://supplier-adapters:8080
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
   # Developer UI for topics, messages, consumer lag and schemas: http://localhost:18080
   kafka-ui:
     image: kafbat/kafka-ui:v1.4.2
