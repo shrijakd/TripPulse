@@ -5,9 +5,10 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 3 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
-> ingestion service with its scenario simulator, and the Kafka Streams impact engine. The
-> remaining services arrive in phases 4 to 6.
+> **Status: Phase 4 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
+> ingestion service with its scenario simulator, the Kafka Streams impact engine, and the
+> rebooking saga with its supplier adapters. AI communication and the ops dashboard arrive in
+> phases 5 and 6.
 
 ## Architecture (target)
 
@@ -33,6 +34,8 @@ flowchart LR
 | `trippulse-contracts/` | Avro schemas and generated classes, topic and header names. Every service depends on this. |
 | `ingestion-service/` | Feed webhooks and poller, normalisation, Redis replay guard, scenario simulator, demo booking seeder. |
 | `impact-engine/` | Kafka Streams: booking index by impact key, alert de-duplication into episodes, two-way disruption/booking matching, exactly-once `bookings.impacted`. |
+| `rebooking-orchestrator/` | Saga per impact: find alternatives, approval gate, hold, confirm, cancel originals, compensation. Postgres saga store + transactional outbox, Redis idempotency and booking locks, DLT. |
+| `supplier-adapters/` | One API for hotel, tour, guide and coach suppliers (simulated, deterministic), each behind its own Resilience4j retry, circuit breaker and bulkhead. Chaos switches for demos. |
 | `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
 | `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
 | `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
@@ -61,6 +64,17 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 | Redis | `localhost:16379` |
 | ingestion-service | http://localhost:18101 (`/actuator/health`, `/actuator/prometheus`) |
 | impact-engine | http://localhost:18102 (`/api/v1/impact/episodes`, `/actuator/health`) |
+| rebooking-orchestrator | http://localhost:18103 (`/api/v1/sagas`, `/actuator/health`) |
+| supplier-adapters | http://localhost:18104 (`/api/v1/chaos`, `/actuator/circuitbreakers`) |
+
+Host ports are offset from the defaults so TripPulse can run next to other local projects.
+Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
+delete the data volumes.
+
+The integration tests start their own Kafka, Schema Registry, Postgres and Redis containers.
+The full stack already uses about 2 GB, so with both running, give Docker at least 6 GB of
+memory, or run `docker compose stop` before `./mvnw verify`. With less memory, the tests fail at
+random as containers lose their connections.
 
 ## Try it: ingest disruptions
 
@@ -122,9 +136,72 @@ flowchart LR
     da --> out
 ```
 
-Host ports are offset from the defaults so TripPulse can run next to other local projects.
-Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
-delete the data volumes.
+## Try it: rebook, with a full undo when a supplier fails
+
+The rebooking orchestrator turns every `bookings.impacted` record into a saga. It finds
+alternatives, places holds, confirms them, and cancels the originals only once every new item
+is confirmed. With the trips seeded and an alert played (above), the sagas have already run:
+
+```bash
+# Latest sagas: REBOOKED, NO_ACTION_NEEDED (the trip still works), or waiting for an agent
+curl "localhost:18103/api/v1/sagas?limit=20"
+
+# One saga: the plan per item (RESCHEDULED / REPLACED / CANCELLED / UNCHANGED), holds, decision
+curl "localhost:18103/api/v1/sagas/<sagaId>"
+```
+
+**Approval gate.** A plan that cancels an item, or changes more than 3, waits for a person before
+anything is held: supplier holds expire after 15 minutes and an agent may take longer. Approval
+starts the holds; rejection leaves the trip untouched. Later impacts on the same booking queue
+behind it.
+
+```bash
+curl "localhost:18103/api/v1/sagas?status=AWAITING_APPROVAL"
+curl -X POST localhost:18103/api/v1/sagas/<sagaId>/approve      -H 'Content-Type: application/json' -d '{"decidedBy":"agent-7","note":"customer agreed"}'
+```
+
+**Chaos: watch a compensation.** Make tour holds fail while searches keep working, then delay a
+flight:
+
+```bash
+curl -X PUT localhost:18104/api/v1/chaos/tour -H 'Content-Type: application/json'      -d '{"outage":true,"operations":["hold"]}'
+
+curl -X POST localhost:18101/api/v1/feeds/flight-status -H 'Content-Type: application/json' -d '{
+  "updateId":"chaos-1","flightNumber":"AF 1148","origin":"CDG","destination":"BCN",
+  "scheduledDeparture":"<today>T20:00:00Z","estimatedDeparture":"<tomorrow>T00:00:00Z",
+  "status":"DELAYED","reportedAt":"<now>"}'
+
+curl "localhost:18103/api/v1/sagas?status=COMPENSATED"   # outcome ROLLED_BACK, failedStep HOLD_TOUR
+curl localhost:18104/actuator/circuitbreakers             # tour OPEN; hotel, guide, coach CLOSED
+curl -X DELETE localhost:18104/api/v1/chaos               # clear faults, close breakers
+```
+
+Each saga holds the hotel, then fails on the tour. The orchestrator retries 3 times, honouring
+the breaker's `Retry-After`, then releases the hotel hold. No original reservation is touched.
+Trips that did not need a new tour are rebooked as usual. In Kafka UI, `rebooking.saga.progress`
+shows every step and `rebooking.outcomes` has one record per saga.
+
+Measured on a laptop: one delay alert hit 42 trips, including 20 full rebookings with real hold,
+confirm and cancel calls. From alert ingestion to decision took **p50 0.76 s, p95 0.98 s**.
+The SLO metric is `trippulse.rebooking.decision.latency` on `/actuator/prometheus`. More
+requests: [http/rebooking-orchestrator.http](http/rebooking-orchestrator.http),
+[http/supplier-adapters.http](http/supplier-adapters.http).
+
+```mermaid
+stateDiagram-v2
+    [*] --> FIND_ALTERNATIVES
+    FIND_ALTERNATIVES --> COMPLETED: nothing to change
+    FIND_ALTERNATIVES --> AWAITING_APPROVAL: cancels an item or > 3 changes
+    FIND_ALTERNATIVES --> HOLD_ALL
+    AWAITING_APPROVAL --> HOLD_ALL: approve
+    AWAITING_APPROVAL --> REJECTED: reject (nothing changed)
+    HOLD_ALL --> CONFIRM_ALL
+    CONFIRM_ALL --> COMPLETED: confirm all, then cancel originals
+    HOLD_ALL --> COMPENSATING: step failed after retries
+    CONFIRM_ALL --> COMPENSATING
+    COMPENSATING --> ROLLED_BACK: holds released in reverse
+    COMPENSATING --> FAILED: an original was already cancelled (manual review)
+```
 
 ## Domain model
 
@@ -175,13 +252,15 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0005](docs/adr/0005-database-per-service-and-redis-usage.md): database per service; what Redis is for
 - [ADR 0006](docs/adr/0006-ingestion-edge-design.md): ingestion edge: one pipeline, deterministic ids, fail-open replay guard
 - [ADR 0007](docs/adr/0007-impact-engine-topology.md): impact engine: two-way join on a co-partitioned booking index, alert episodes, exactly-once
+- [ADR 0008](docs/adr/0008-rebooking-saga-and-outbox.md): rebooking: orchestrated saga, transactional outbox, per-booking ordering, approval gate
+- [ADR 0009](docs/adr/0009-supplier-adapters-and-resilience4j.md): supplier adapters: one API, per-type Resilience4j, built-in chaos
 
 ## Roadmap
 
 1. ✅ Domain model, Avro schemas, Docker Compose infrastructure
 2. ✅ ingestion-service and scenario simulator
 3. ✅ impact-engine (Kafka Streams) with topology tests
-4. Saga orchestrator, supplier adapters, compensation
+4. ✅ Saga orchestrator, supplier adapters, compensation
 5. Spring AI communication service
 6. Ops dashboard over WebSocket
 7. Observability, load test, Helm chart, final README
