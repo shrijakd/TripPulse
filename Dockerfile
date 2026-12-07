@@ -18,7 +18,10 @@ RUN --mount=type=cache,target=/root/.m2 \
  && java -Djarmode=tools -jar "${MODULE}"/target/"${MODULE}"-*.jar extract --layers --launcher --destination /extracted
 
 FROM eclipse-temurin:21-jre-alpine
-RUN addgroup -S trippulse && adduser -S trippulse -G trippulse
+# libstdc++: Kafka Streams' RocksDB state store is a native library. rocksdbjni ships a musl build
+# for Alpine, but it links against libstdc++, which the slim JRE image does not include (~2 MB).
+RUN apk add --no-cache libstdc++ \
+ && addgroup -S trippulse && adduser -S trippulse -G trippulse
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
 COPY --from=build /extracted/spring-boot-loader/ ./
