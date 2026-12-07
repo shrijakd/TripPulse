@@ -29,6 +29,7 @@
         <module>trippulse-domain</module>
         <module>trippulse-contracts</module>
         <module>ingestion-service</module>
+        <module>impact-engine</module>
     </modules>
 
     <properties>
@@ -69,6 +70,13 @@
                 <groupId>com.trippulse</groupId>
                 <artifactId>trippulse-contracts</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.trippulse</groupId>
+                <artifactId>trippulse-contracts</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
             </dependency>
 
             <!-- Serialization -->
