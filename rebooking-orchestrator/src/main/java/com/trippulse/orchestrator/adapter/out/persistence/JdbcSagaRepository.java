@@ -11,6 +11,7 @@ import com.trippulse.orchestrator.domain.OutcomeStatus;
 import com.trippulse.orchestrator.domain.PlannedChange;
 import com.trippulse.orchestrator.domain.Saga;
 import com.trippulse.orchestrator.domain.SagaEvent;
+import com.trippulse.orchestrator.domain.SagaRetry;
 import com.trippulse.orchestrator.domain.SagaStatus;
 import com.trippulse.orchestrator.domain.SagaStep;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -38,7 +39,8 @@ public final class JdbcSagaRepository implements SagaRepository {
     private static final String COLUMNS = """
             saga_id, impact_id, booking_id, status, step, attempt, request::text AS request, plan::text AS plan,
             failed_step, failure_reason, outcome, decision::text AS decision, progress_sequence, next_attempt_at,
-            created_at, updated_at, completed_at, version""";
+            created_at, updated_at, completed_at, version, round, retry_of, retry_requested_by, retry_note,
+            retry_requested_at""";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -56,10 +58,12 @@ public final class JdbcSagaRepository implements SagaRepository {
         Boolean created = tx.execute(status -> {
             int rows = jdbc.sql("""
                             INSERT INTO saga (saga_id, impact_id, booking_id, booking_version, status, step, attempt, request,
-                                              plan, progress_sequence, next_attempt_at, created_at, updated_at, version)
+                                              plan, progress_sequence, next_attempt_at, created_at, updated_at, version,
+                                              round, retry_of, retry_requested_by, retry_note, retry_requested_at)
                             VALUES (:id, :impactId, :bookingId, :bookingVersion, :status, :step, :attempt, :request::jsonb,
-                                    :plan::jsonb, :progress, :nextAttemptAt, :createdAt, :updatedAt, 1)
-                            ON CONFLICT (impact_id) DO NOTHING""")
+                                    :plan::jsonb, :progress, :nextAttemptAt, :createdAt, :updatedAt, 1,
+                                    :round, :retryOf, :retryBy, :retryNote, :retryAt)
+                            ON CONFLICT DO NOTHING""")
                     .param("id", saga.id())
                     .param("impactId", saga.impactId())
                     .param("bookingId", saga.bookingId())
@@ -73,6 +77,11 @@ public final class JdbcSagaRepository implements SagaRepository {
                     .param("nextAttemptAt", ts(saga.nextAttemptAt().orElse(null)))
                     .param("createdAt", ts(saga.createdAt()))
                     .param("updatedAt", ts(saga.updatedAt()))
+                    .param("round", saga.round())
+                    .param("retryOf", saga.retry().map(SagaRetry::retryOf).orElse(null))
+                    .param("retryBy", saga.retry().map(SagaRetry::requestedBy).orElse(null))
+                    .param("retryNote", saga.retry().map(SagaRetry::note).orElse(null))
+                    .param("retryAt", ts(saga.retry().map(SagaRetry::requestedAt).orElse(null)))
                     .update();
             if (rows == 0) {
                 return false;
@@ -257,6 +266,9 @@ public final class JdbcSagaRepository implements SagaRepository {
     private Saga saga(ResultSet rs, int rowNum) throws SQLException {
         String failedStep = rs.getString("failed_step");
         String outcome = rs.getString("outcome");
+        int round = rs.getInt("round");
+        SagaRetry retry = round == 0 ? null : new SagaRetry(round, rs.getObject("retry_of", UUID.class),
+                rs.getString("retry_requested_by"), rs.getString("retry_note"), instant(rs, "retry_requested_at"));
         return Saga.restore(
                 rs.getObject("saga_id", UUID.class),
                 json.request(rs.getString("request")),
@@ -273,7 +285,8 @@ public final class JdbcSagaRepository implements SagaRepository {
                 instant(rs, "next_attempt_at"),
                 instant(rs, "updated_at"),
                 instant(rs, "completed_at"),
-                rs.getLong("version"));
+                rs.getLong("version"),
+                retry);
     }
 
     static OffsetDateTime ts(Instant instant) {

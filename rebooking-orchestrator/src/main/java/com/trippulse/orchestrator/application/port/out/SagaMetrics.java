@@ -1,6 +1,7 @@
 package com.trippulse.orchestrator.application.port.out;
 
 import com.trippulse.orchestrator.domain.OutcomeStatus;
+import com.trippulse.orchestrator.domain.SagaStatus;
 import com.trippulse.orchestrator.domain.SagaStep;
 
 import java.time.Duration;
@@ -16,8 +17,18 @@ public interface SagaMetrics {
     /** @param result ok, retry, failed */
     void step(SagaStep step, String result, Duration duration);
 
-    /** @param decisionLatency from disruption ingestion to the saga's outcome: the end-to-end SLO */
+    /**
+     * An original saga (round 0) finished.
+     *
+     * @param decisionLatency from disruption ingestion to the saga's outcome: the end-to-end SLO
+     */
     void finished(OutcomeStatus outcome, Duration decisionLatency);
+
+    /** A person asked to run a finished saga again. */
+    void retried(SagaStatus from);
+
+    /** A retried saga finished. Kept out of the SLO timer: its clock started when a person clicked. */
+    void retryFinished(OutcomeStatus outcome);
 
     void lockContended();
 
@@ -36,6 +47,14 @@ public interface SagaMetrics {
 
         @Override
         public void finished(OutcomeStatus outcome, Duration decisionLatency) {
+        }
+
+        @Override
+        public void retried(SagaStatus from) {
+        }
+
+        @Override
+        public void retryFinished(OutcomeStatus outcome) {
         }
 
         @Override

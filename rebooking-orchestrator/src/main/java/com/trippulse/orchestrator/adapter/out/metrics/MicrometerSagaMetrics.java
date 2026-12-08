@@ -2,6 +2,7 @@ package com.trippulse.orchestrator.adapter.out.metrics;
 
 import com.trippulse.orchestrator.application.port.out.SagaMetrics;
 import com.trippulse.orchestrator.domain.OutcomeStatus;
+import com.trippulse.orchestrator.domain.SagaStatus;
 import com.trippulse.orchestrator.domain.SagaStep;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -51,6 +52,18 @@ public final class MicrometerSagaMetrics implements SagaMetrics {
                 .publishPercentiles(0.5, 0.95, 0.99)
                 .serviceLevelObjectives(Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(5))
                 .register(registry).record(decisionLatency.isNegative() ? Duration.ZERO : decisionLatency);
+    }
+
+    @Override
+    public void retried(SagaStatus from) {
+        Counter.builder("trippulse.saga.retries").description("Finished sagas a person started again")
+                .tag("from", from.name().toLowerCase(Locale.ROOT)).register(registry).increment();
+    }
+
+    @Override
+    public void retryFinished(OutcomeStatus outcome) {
+        Counter.builder("trippulse.saga.retry.outcomes").description("Outcomes of retried sagas")
+                .tag("outcome", outcome.name().toLowerCase(Locale.ROOT)).register(registry).increment();
     }
 
     @Override

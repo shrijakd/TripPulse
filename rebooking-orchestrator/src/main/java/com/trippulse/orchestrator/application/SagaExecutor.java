@@ -70,8 +70,12 @@ public final class SagaExecutor {
             repository.save(saga);
             if (saga.status().isTerminal()) {
                 Instant decided = saga.completedAt().orElse(clock.instant());
-                metrics.finished(saga.outcome().orElseThrow(),
-                        Duration.between(saga.request().triggeredAt(), decided));
+                if (saga.round() == 0) {
+                    metrics.finished(saga.outcome().orElseThrow(),
+                            Duration.between(saga.request().triggeredAt(), decided));
+                } else {
+                    metrics.retryFinished(saga.outcome().orElseThrow());
+                }
                 log.info("Saga {} for booking {} finished: {} ({})", saga.id(), saga.bookingId(),
                         saga.outcome().orElseThrow(), saga.failureReason().orElse("ok"));
             }

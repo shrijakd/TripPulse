@@ -20,6 +20,10 @@ import java.util.UUID;
  *            AWAITING_APPROVAL -> REJECTED
  * </pre>
  *
+ * <p>A finished saga is never reopened. A retry is a new saga for the same impact (round 1, 2 ...)
+ * that points back at the one it replaces, so each attempt keeps its own history and outcome, and
+ * the new outcome reaches customers as a new message.
+ *
  * <p>The {@code version} supports optimistic locking: the repository only saves a saga whose
  * version still matches the stored row, so two workers can never both advance the same saga.
  */
@@ -41,12 +45,13 @@ public final class Saga {
     private Instant updatedAt;
     private Instant completedAt;
     private long version;
+    private final SagaRetry retry;
     private final List<SagaEvent> pending = new ArrayList<>();
 
     private Saga(UUID id, RebookingRequest request, Instant createdAt, SagaStatus status, SagaStep step, int attempt,
                  List<PlannedChange> plan, SagaStep failedStep, String failureReason, OutcomeStatus outcome,
                  ApprovalDecision decision, long progressSequence, Instant nextAttemptAt, Instant updatedAt,
-                 Instant completedAt, long version) {
+                 Instant completedAt, long version, SagaRetry retry) {
         this.id = Objects.requireNonNull(id, "id");
         this.request = Objects.requireNonNull(request, "request");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
@@ -63,13 +68,36 @@ public final class Saga {
         this.updatedAt = updatedAt;
         this.completedAt = completedAt;
         this.version = version;
+        this.retry = retry;
     }
 
     /** A new saga for an impact, with its first progress event. */
     public static Saga start(RebookingRequest request, Instant now) {
         Saga saga = new Saga(idFor(request.impactId()), request, now, SagaStatus.STARTED, SagaStep.FIND_ALTERNATIVES, 0,
-                List.of(), null, null, null, null, 0, now, now, null, 0);
+                List.of(), null, null, null, null, 0, now, now, null, 0, null);
         saga.progress(StepStatus.STARTED, 1, "impact " + request.impactId() + " received", now);
+        return saga;
+    }
+
+    /**
+     * A new saga for the same impact as {@code previous}, which must have ended in a way that allows
+     * it (see {@link #retryPolicy()}; who may retry what is the caller's decision). It plans from
+     * scratch against the trip as it is now.
+     *
+     * <p>Its id follows from the impact and the round, so asking twice to retry the same saga
+     * produces the same id and the second insert is refused: one retry per round, never two.
+     */
+    public static Saga retry(Saga previous, String requestedBy, String note, Instant now) {
+        if (previous.retryPolicy() == RetryPolicy.NOT_RETRYABLE) {
+            throw new IllegalSagaTransitionException("cannot retry saga " + previous.id + " while " + previous.status
+                    + previous.outcome().map(o -> " (" + o + ")").orElse(""));
+        }
+        int round = previous.round() + 1;
+        SagaRetry lineage = new SagaRetry(round, previous.id, requestedBy, note, now);
+        Saga saga = new Saga(idFor(previous.impactId(), round), previous.request, now, SagaStatus.STARTED,
+                SagaStep.FIND_ALTERNATIVES, 0, List.of(), null, null, null, null, 0, now, now, null, 0, lineage);
+        saga.progress(StepStatus.STARTED, 1, "retry " + round + " of saga " + previous.id + " (" + previous.status
+                + ") requested by " + requestedBy + (lineage.note() == null ? "" : ": " + lineage.note()), now);
         return saga;
     }
 
@@ -77,14 +105,30 @@ public final class Saga {
     public static Saga restore(UUID id, RebookingRequest request, Instant createdAt, SagaStatus status, SagaStep step,
                                int attempt, List<PlannedChange> plan, SagaStep failedStep, String failureReason,
                                OutcomeStatus outcome, ApprovalDecision decision, long progressSequence,
-                               Instant nextAttemptAt, Instant updatedAt, Instant completedAt, long version) {
+                               Instant nextAttemptAt, Instant updatedAt, Instant completedAt, long version,
+                               SagaRetry retry) {
         return new Saga(id, request, createdAt, status, step, attempt, plan, failedStep, failureReason, outcome, decision,
-                progressSequence, nextAttemptAt, updatedAt, completedAt, version);
+                progressSequence, nextAttemptAt, updatedAt, completedAt, version, retry);
     }
 
     /** One saga per impact: the id is derived from the impact id, so a replayed impact maps to the same saga. */
     public static UUID idFor(String impactId) {
         return UUID.nameUUIDFromBytes(("saga:" + impactId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The saga of an impact for a given round; round 0 is the original and keeps its historical id. */
+    public static UUID idFor(String impactId, int round) {
+        return round == 0 ? idFor(impactId)
+                : UUID.nameUUIDFromBytes(("saga:" + impactId + ":round:" + round).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** How this saga ended decides whether it may be run again. */
+    public RetryPolicy retryPolicy() {
+        return switch (status) {
+            case COMPENSATED, REJECTED -> RetryPolicy.SAFE;
+            case FAILED -> RetryPolicy.NEEDS_REVIEW;
+            default -> RetryPolicy.NOT_RETRYABLE;
+        };
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -381,6 +425,16 @@ public final class Saga {
 
     public long version() {
         return version;
+    }
+
+    /** Set when a person started this saga again after an earlier one for the same impact. */
+    public Optional<SagaRetry> retry() {
+        return Optional.ofNullable(retry);
+    }
+
+    /** 0 for the original saga of an impact, then 1, 2 ... for each retry. */
+    public int round() {
+        return retry == null ? 0 : retry.round();
     }
 
     /** Called by the repository after a successful save: the row now has this version. */
