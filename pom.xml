@@ -28,11 +28,13 @@
     <modules>
         <module>trippulse-domain</module>
         <module>trippulse-contracts</module>
+        <module>trippulse-security</module>
         <module>ingestion-service</module>
         <module>impact-engine</module>
         <module>supplier-adapters</module>
         <module>rebooking-orchestrator</module>
         <module>ai-communication-service</module>
+        <module>ops-dashboard</module>
     </modules>
 
     <properties>
@@ -78,6 +80,18 @@
             <dependency>
                 <groupId>com.trippulse</groupId>
                 <artifactId>trippulse-contracts</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>com.trippulse</groupId>
+                <artifactId>trippulse-security</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.trippulse</groupId>
+                <artifactId>trippulse-security</artifactId>
                 <version>${project.version}</version>
                 <type>test-jar</type>
                 <scope>test</scope>
