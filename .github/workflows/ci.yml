@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        module: [ingestion-service, impact-engine, supplier-adapters, rebooking-orchestrator, ai-communication-service]
+        module: [ingestion-service, impact-engine, supplier-adapters, rebooking-orchestrator, ai-communication-service, ops-dashboard]
     steps:
       - uses: actions/checkout@v4
 

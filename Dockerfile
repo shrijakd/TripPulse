@@ -5,6 +5,7 @@
 #
 # Stage 1 builds inside Docker, so `docker compose up` needs no local JDK or Maven.
 # The Maven repository is a BuildKit cache mount: dependencies download once, not per build.
+# The ops dashboard's UI is built by Maven too (a pinned Node in target/); npm's cache is mounted.
 # Stage 2 is a small JRE image running as a non-root user, with the Spring Boot jar split into
 # layers so that a code change only rebuilds the thin "application" layer.
 
@@ -12,7 +13,7 @@ FROM maven:3.9.9-eclipse-temurin-21 AS build
 ARG MODULE
 WORKDIR /workspace
 COPY . .
-RUN --mount=type=cache,target=/root/.m2 \
+RUN --mount=type=cache,target=/root/.m2 --mount=type=cache,target=/root/.npm \
     { test -n "${MODULE}" || { echo "MODULE build arg is required"; exit 1; }; } \
  && mvn -B -q -U -pl "${MODULE}" -am package -DskipTests \
  && java -Djarmode=tools -jar "${MODULE}"/target/"${MODULE}"-*.jar extract --layers --launcher --destination /extracted

@@ -142,6 +142,8 @@ services:
     ports:
       - "${INGESTION_HOST_PORT:-18101}:8080"
     environment:
+      # Tokens are issued by the ops dashboard; its public key is fetched on first use.
+      TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       REDIS_HOST: redis
@@ -167,6 +169,8 @@ services:
     ports:
       - "${IMPACT_ENGINE_HOST_PORT:-18102}:8080"
     environment:
+      # Tokens are issued by the ops dashboard; its public key is fetched on first use.
+      TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       # RocksDB state lives in the container and is rebuilt from changelog topics after a
@@ -187,6 +191,9 @@ services:
     container_name: trippulse-supplier-adapters
     ports:
       - "${SUPPLIER_ADAPTERS_HOST_PORT:-18104}:8080"
+    environment:
+      # Tokens are issued by the ops dashboard; its public key is fetched on first use.
+      TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
@@ -214,6 +221,8 @@ services:
     ports:
       - "${ORCHESTRATOR_HOST_PORT:-18103}:8080"
     environment:
+      # Tokens are issued by the ops dashboard; its public key is fetched on first use.
+      TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       POSTGRES_HOST: postgres
@@ -246,6 +255,8 @@ services:
     ports:
       - "${COMMS_HOST_PORT:-18105}:8080"
     environment:
+      # Tokens are issued by the ops dashboard; its public key is fetched on first use.
+      TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       POSTGRES_HOST: postgres
@@ -257,6 +268,36 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-not-set}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
+
+  # The live operations dashboard (React UI + STOMP feed) and the issuer of every API token:
+  # http://localhost:18106, sign in as agent or admin (passwords from .env).
+  ops-dashboard:
+    build:
+      context: .
+      args:
+        MODULE: ops-dashboard
+    image: trippulse/ops-dashboard:local
+    container_name: trippulse-ops-dashboard
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      schema-registry:
+        condition: service_healthy
+    ports:
+      - "${DASHBOARD_HOST_PORT:-18106}:8080"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      TRIPPULSE_ORCHESTRATOR_URL: http://rebooking-orchestrator:8080
+      TRIPPULSE_COMMS_URL: http://ai-communication-service:8080
+      # Demo passwords, for a laptop only. Set your own in .env.
+      DASHBOARD_AGENT_PASSWORD: ${DASHBOARD_AGENT_PASSWORD:-agent-demo-pass}
+      DASHBOARD_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-admin-demo-pass}
+      # Empty: a new signing key per start (tokens end with the container). See ADR 0012.
+      DASHBOARD_SIGNING_KEY_LOCATION: ${DASHBOARD_SIGNING_KEY_LOCATION:-}
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
