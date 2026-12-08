@@ -1,0 +1,42 @@
+# Prometheus for metrics, Tempo for traces, linked both ways:
+#  - a latency point on a Prometheus panel carries an exemplar (trace_id) -> opens that trace;
+#  - a span in Tempo -> the service's request rate and errors in Prometheus.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 5s
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          datasourceUid: tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    jsonData:
+      nodeGraph:
+        enabled: true
+      serviceMap:
+        datasourceUid: prometheus
+      search:
+        hide: false
+      tracesToMetrics:
+        datasourceUid: prometheus
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        tags:
+          - key: service.name
+            value: service
+        queries:
+          - name: Request rate
+            query: sum(rate(http_server_requests_seconds_count{$$__tags}[1m]))
+          - name: Server errors
+            query: sum(rate(http_server_requests_seconds_count{$$__tags, status=~"5.."}[1m]))

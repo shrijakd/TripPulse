@@ -1,0 +1,144 @@
+# Alerts. Each one names what a person should look at, not just a number that moved.
+# Tested by tests/alerts.test.yml (promtool test rules); CI runs those tests.
+#
+# Severity: critical = customers are affected now; warning = they will be if nothing changes.
+groups:
+  - name: trippulse-slo
+    rules:
+      # Multi-window burn-rate alerts on the 2 s decision SLO (95 % target, so a 5 % error budget).
+      # Fast burn: at 14.4x, a 30-day budget would be gone in about two days. Both windows must
+      # agree, so the alert fires quickly and stops quickly once the cause is gone.
+      - alert: DecisionLatencySLOFastBurn
+        expr: |
+          (1 - trippulse:decision_latency:good_ratio_rate1h) > (14.4 * 0.05)
+          and
+          (1 - trippulse:decision_latency:good_ratio_rate5m) > (14.4 * 0.05)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Most rebooking decisions take longer than 2 seconds
+          description: >-
+            Over 72 % of decisions in the last hour, and in the last 5 minutes, missed the 2 s
+            target. Check supplier latency and circuit breakers, consumer lag on bookings.impacted and the
+            saga step latency panel.
+      - alert: DecisionLatencySLOSlowBurn
+        expr: |
+          (1 - trippulse:decision_latency:good_ratio_rate6h) > (6 * 0.05)
+          and
+          (1 - trippulse:decision_latency:good_ratio_rate30m) > (6 * 0.05)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Rebooking decisions are steadily slower than the 2 s target
+          description: >-
+            Over 30 % of decisions in the last 6 hours, and in the last 30 minutes, missed 2 s. Not
+            an outage, but the error budget is going six times faster than it should.
+
+  - name: trippulse-availability
+    rules:
+      - alert: TripPulseServiceDown
+        expr: up{job="trippulse"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is not answering"
+          description: Prometheus cannot scrape {{ $labels.instance }}. Its Kafka partitions wait until it is back.
+      - alert: ImpactEngineStreamThreadsDead
+        expr: sum by (service) (kafka_stream_alive_stream_threads) < 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: The impact engine has no running stream thread
+          description: No disruption is being matched to bookings. Check the impact-engine log for the exception that stopped the threads.
+      - alert: HighHttpErrorRate
+        expr: service:http_server_requests:error_ratio_rate5m > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} answers more than 5 % of requests with a 5xx"
+          description: "Error ratio {{ $value | humanizePercentage }} over 5 minutes."
+
+  - name: trippulse-pipeline
+    rules:
+      - alert: OutboxBacklog
+        expr: max by (service) (trippulse_outbox_lag_seconds) > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Saga events are not reaching Kafka
+          description: >-
+            The oldest unpublished outbox event is {{ $value | humanizeDuration }} old. Sagas keep
+            running, but customers get no message and the dashboard stops moving until the relay
+            can publish again. Check Kafka and trippulse_outbox_publish_failures_total.
+      - alert: KafkaConsumerLagHigh
+        expr: service_topic:kafka_consumer_lag:max > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} is {{ $value }} records behind on {{ $labels.topic }}"
+          description: The service is not keeping up. Scale it out (up to the partition count) or look for a slow dependency.
+      - alert: KafkaListenerFailures
+        expr: sum by (service) (increase(spring_kafka_listener_seconds_count{error!="none"}[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} failed to process Kafka records"
+          description: >-
+            Failed records in the last 10 minutes: {{ $value }}. After 3 retries a failed record
+            goes to the topic's .DLT with a tp-dlt-reason header; read it there.
+      - alert: IngestionReplayGuardFailingOpen
+        expr: increase(trippulse_ingestion_replay_guard_fail_open_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Ingestion cannot reach Redis and lets duplicate feed messages through
+          description: Duplicates are still dropped downstream (deterministic ids), but the feeds are not de-duplicated at the edge.
+
+  - name: trippulse-dependencies
+    rules:
+      - alert: SupplierCircuitOpen
+        expr: max by (name) (resilience4j_circuitbreaker_state{state="open"}) == 1
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Calls to {{ $labels.name }} suppliers are being refused"
+          description: >-
+            The {{ $labels.name }} circuit breaker is open. Sagas that need it wait and retry, then
+            compensate. Agents can retry those sagas from the dashboard once it closes.
+      - alert: LlmFallingBackToTemplates
+        expr: max(trippulse_comms_llm_breaker_open) == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Customer messages come from the template, not the LLM
+          description: The LLM circuit breaker has been open for 5 minutes. Messages still go out; check the provider's status and the API key.
+
+  - name: trippulse-runtime
+    rules:
+      # Heap still in use right after a collection, in the long-lived pool: what a leak or an
+      # undersized limit looks like. Plain "used / max" swings with every young collection.
+      - alert: JvmHeapNearlyFull
+        expr: max by (service) (jvm_memory_usage_after_gc{area="heap"}) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} heap is over 90 % full after garbage collection"
+          description: Long GC pauses and an OutOfMemoryError restart are likely. Raise the memory limit or look for a leak.
+      - alert: JvmSpendingTimeInGc
+        expr: max by (service) (jvm_gc_overhead) > 0.25
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service }} spends {{ $value | humanizePercentage }} of its time collecting garbage"
+          description: Usually the heap is too small for the load. Raise the memory limit.
