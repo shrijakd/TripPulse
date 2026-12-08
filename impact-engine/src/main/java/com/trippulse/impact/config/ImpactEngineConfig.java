@@ -1,5 +1,6 @@
 package com.trippulse.impact.config;
 
+import com.trippulse.observability.TraceHeaders;
 import com.trippulse.avro.booking.BookingItinerary;
 import com.trippulse.avro.disruption.DisruptionEvent;
 import com.trippulse.avro.impact.ImpactedBooking;
@@ -69,11 +70,12 @@ class ImpactEngineConfig {
 
     @Bean
     ImpactTopology impactTopology(StreamsBuilder builder, ImpactAssessmentService service, ImpactMetrics metrics,
-                                  ImpactTopology.TopologySerdes serdes, ImpactEngineProperties props, KafkaAdmin admin) {
+                                  ImpactTopology.TopologySerdes serdes, ImpactEngineProperties props, KafkaAdmin admin,
+                                  TraceHeaders tracing) {
         if (props.verifyPartitions()) {
             verifyCoPartitioning(admin, props.partitions());
         }
-        ImpactTopology topology = new ImpactTopology(service, metrics, serdes, props.partitions(), props.purgeInterval());
+        ImpactTopology topology = new ImpactTopology(service, metrics, serdes, props.partitions(), props.purgeInterval(), tracing);
         topology.addTo(builder);
         return topology;
     }

@@ -9,6 +9,7 @@ import com.trippulse.impact.adapter.streams.state.EpisodeState;
 import com.trippulse.impact.adapter.streams.state.JsonStateSerde;
 import com.trippulse.impact.application.ImpactAssessmentService;
 import com.trippulse.impact.application.port.out.ImpactMetrics;
+import com.trippulse.observability.TraceHeaders;
 import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.StreamsBuilder;
@@ -57,14 +58,22 @@ public final class ImpactTopology {
     private final TopologySerdes serdes;
     private final int partitions;
     private final Duration purgeInterval;
+    private final TraceHeaders tracing;
 
     public ImpactTopology(ImpactAssessmentService service, ImpactMetrics metrics, TopologySerdes serdes,
-                          int partitions, Duration purgeInterval) {
+                          int partitions, Duration purgeInterval, TraceHeaders tracing) {
         this.service = service;
         this.metrics = metrics;
         this.serdes = serdes;
         this.partitions = partitions;
         this.purgeInterval = purgeInterval;
+        this.tracing = tracing;
+    }
+
+    /** Without tracing (topology tests). */
+    public ImpactTopology(ImpactAssessmentService service, ImpactMetrics metrics, TopologySerdes serdes,
+                          int partitions, Duration purgeInterval) {
+        this(service, metrics, serdes, partitions, purgeInterval, TraceHeaders.noop());
     }
 
     /** Builds a standalone topology (tests). */
@@ -92,7 +101,7 @@ public final class ImpactTopology {
                         .withValueSerde(serdes.bookings())
                         .withNumberOfPartitions(partitions)
                         .withStreamPartitioner(new ImpactKeyPartitioner()))
-                .process(() -> new BookingIndexWriter(service), Named.as("booking-index-writer"),
+                .process(() -> new BookingIndexWriter(service, tracing), Named.as("booking-index-writer"),
                         StoreNames.BOOKING_INDEX, StoreNames.ALERT_EPISODES)
                 .to(Topics.BOOKINGS_IMPACTED, Produced.with(keys, serdes.impacts()).withName("impacts-from-bookings"));
 
@@ -109,7 +118,7 @@ public final class ImpactTopology {
                 .to(Topics.DISRUPTIONS_RAW_DLT, Produced.with(keys, serdes.disruptions()).withName("disruptions-dlt"));
 
         alerts.get("alerts-valid")
-                .process(() -> new DisruptionAssessor(service, purgeInterval), Named.as("disruption-assessor"),
+                .process(() -> new DisruptionAssessor(service, purgeInterval, tracing), Named.as("disruption-assessor"),
                         StoreNames.ALERT_EPISODES, StoreNames.BOOKING_INDEX)
                 .to(Topics.BOOKINGS_IMPACTED, Produced.with(keys, serdes.impacts()).withName("impacts-from-alerts"));
     }

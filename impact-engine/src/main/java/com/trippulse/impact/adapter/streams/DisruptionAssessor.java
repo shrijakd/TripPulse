@@ -9,6 +9,8 @@ import com.trippulse.impact.adapter.streams.state.EpisodeState;
 import com.trippulse.impact.application.ImpactAssessmentService;
 import com.trippulse.impact.domain.AlertEpisode;
 import com.trippulse.impact.domain.EpisodeDecision;
+import com.trippulse.observability.TraceHeaders;
+import io.micrometer.tracing.Span;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.streams.KeyValue;
@@ -24,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -44,13 +47,15 @@ final class DisruptionAssessor implements Processor<String, ParsedDisruption, St
 
     private final ImpactAssessmentService service;
     private final Duration purgeInterval;
+    private final TraceHeaders tracing;
     private ProcessorContext<String, ImpactedBooking> context;
     private KeyValueStore<String, EpisodeState> episodes;
     private KeyValueStore<String, BookingItinerary> index;
 
-    DisruptionAssessor(ImpactAssessmentService service, Duration purgeInterval) {
+    DisruptionAssessor(ImpactAssessmentService service, Duration purgeInterval, TraceHeaders tracing) {
         this.service = service;
         this.purgeInterval = purgeInterval;
+        this.tracing = tracing;
     }
 
     @Override
@@ -61,14 +66,33 @@ final class DisruptionAssessor implements Processor<String, ParsedDisruption, St
         context.schedule(purgeInterval, PunctuationType.WALL_CLOCK_TIME, now -> purgeExpiredEpisodes());
     }
 
+    /**
+     * One span per alert, continuing the trace the ingestion service started. Every impact it
+     * produces names this span as its parent, so a trace runs feed -> impact engine -> saga.
+     */
     @Override
     public void process(Record<String, ParsedDisruption> record) {
+        Span span = tracing.continueTrace("impact assess", name -> ImpactRecords.header(record.headers(), name));
+        try {
+            assess(record, span);
+        } catch (RuntimeException e) {
+            span.error(e);
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+
+    private void assess(Record<String, ParsedDisruption> record, Span span) {
         Disruption alert = record.value().disruption();
         String impactKey = alert.scope().value();
         String episodeKey = StateKeys.episodeKey(impactKey, alert.type());
+        span.tag("trippulse.impact_key", impactKey);
+        span.tag("trippulse.disruption_id", alert.id().value());
 
         Optional<AlertEpisode> current = Optional.ofNullable(episodes.get(episodeKey)).map(EpisodeState::toDomain);
         EpisodeDecision decision = service.onAlert(current, alert, record.value().ingestedAt());
+        span.tag("trippulse.decision", decision.label());
         if (decision instanceof EpisodeDecision.Replayed) {
             return;
         }
@@ -83,17 +107,19 @@ final class DisruptionAssessor implements Processor<String, ParsedDisruption, St
         }
 
         int published = 0;
+        Map<String, String> trace = tracing.of(span);
         try (KeyValueIterator<String, BookingItinerary> it = index.prefixScan(StateKeys.prefix(impactKey), KEYS)) {
             while (it.hasNext()) {
                 KeyValue<String, BookingItinerary> entry = it.next();
                 Booking booking = AvroMapping.toDomain(entry.value);
                 var impact = service.assess(episode, booking);
                 if (impact.isPresent()) {
-                    context.forward(ImpactRecords.of(impact.get(), record.timestamp()));
+                    context.forward(ImpactRecords.of(impact.get(), record.timestamp(), trace));
                     published++;
                 }
             }
         }
+        span.tag("trippulse.impacts", String.valueOf(published));
         if (published > 0) {
             service.assessmentCompleted(episode);
         }

@@ -97,7 +97,9 @@ final class BookingIndexer implements Processor<String, BookingItinerary, String
 
     private void forward(Record<String, BookingItinerary> source, String impactKey, String bookingId,
                          BookingItinerary value) {
-        context.forward(new Record<>(StateKeys.indexKey(impactKey, bookingId), value, source.timestamp()));
+        // The booking's headers ride along on the internal repartition topic, so the trace that
+        // started at ingestion reaches BookingIndexWriter.
+        context.forward(new Record<>(StateKeys.indexKey(impactKey, bookingId), value, source.timestamp(), source.headers()));
     }
 
     /** bookings.itinerary has no dead-letter topic: the booking system is the source of truth to fix. */

@@ -7,6 +7,8 @@ import com.trippulse.impact.adapter.avro.AvroMapping;
 import com.trippulse.impact.adapter.streams.state.EpisodeState;
 import com.trippulse.impact.application.ImpactAssessmentService;
 import com.trippulse.impact.domain.AlertEpisode;
+import com.trippulse.observability.TraceHeaders;
+import io.micrometer.tracing.Span;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.streams.KeyValue;
@@ -30,12 +32,14 @@ final class BookingIndexWriter implements Processor<String, BookingItinerary, St
     private static final StringSerializer KEYS = (StringSerializer) Serdes.String().serializer();
 
     private final ImpactAssessmentService service;
+    private final TraceHeaders tracing;
     private ProcessorContext<String, ImpactedBooking> context;
     private KeyValueStore<String, BookingItinerary> index;
     private KeyValueStore<String, EpisodeState> episodes;
 
-    BookingIndexWriter(ImpactAssessmentService service) {
+    BookingIndexWriter(ImpactAssessmentService service, TraceHeaders tracing) {
         this.service = service;
+        this.tracing = tracing;
     }
 
     @Override
@@ -66,10 +70,20 @@ final class BookingIndexWriter implements Processor<String, BookingItinerary, St
                 KeyValue<String, EpisodeState> entry = it.next();
                 AlertEpisode episode = entry.value.toDomain();
                 if (service.isInEffect(episode)) {
-                    service.assess(episode, booking)
-                            .ifPresent(impact -> context.forward(ImpactRecords.of(impact, record.timestamp())));
+                    service.assess(episode, booking).ifPresent(impact -> forward(record, impact));
                 }
             }
+        }
+    }
+
+    /** A booking made during a disruption: its own span, continuing the booking's trace. */
+    private void forward(Record<String, BookingItinerary> record, com.trippulse.impact.application.BookingImpact impact) {
+        Span span = tracing.continueTrace("impact assess late booking", name -> ImpactRecords.header(record.headers(), name));
+        try {
+            span.tag("trippulse.impact_id", impact.impactId());
+            context.forward(ImpactRecords.of(impact, record.timestamp(), tracing.of(span)));
+        } finally {
+            span.end();
         }
     }
 }
