@@ -1,0 +1,89 @@
+spring:
+  application:
+    name: ops-dashboard
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:19092}
+    consumer:
+      # Each dashboard instance needs every event for its own browsers, so it is never part of a
+      # shared group: the listener uses a group of its own (see OpsEventListener) and never commits.
+      # On every start it seeks back by trippulse.dashboard.replay-window and rebuilds the view.
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      max-poll-records: 500
+      properties:
+        spring.deserializer.value.delegate.class: io.confluent.kafka.serializers.KafkaAvroDeserializer
+        specific.avro.reader: true
+        schema.registry.url: ${SCHEMA_REGISTRY_URL:http://localhost:18081}
+        # bookings.impacted is written in Kafka Streams exactly-once transactions.
+        isolation.level: read_committed
+
+server:
+  port: ${SERVER_PORT:18106}
+  shutdown: graceful
+
+trippulse:
+  security:
+    jwt:
+      # The dashboard issues the tokens: these two must match what every other service expects.
+      issuer: ${TRIPPULSE_JWT_ISSUER:trippulse-ops-dashboard}
+      audience: ${TRIPPULSE_JWT_AUDIENCE:trippulse-api}
+  dashboard:
+    flush-interval: 250ms           # how often batched changes go out to browsers
+    max-entities-per-delta: 200     # bigger batches are split, to keep WebSocket frames modest
+    replay-window: 24h              # rebuilt from Kafka on start: this much history
+    limits:
+      max-bookings: 5000
+      sagas-per-booking: 5
+      timeline-length: 15
+      disruption-retention: 6h      # how long an ended disruption stays on screen
+    # Extra origins allowed to open the WebSocket (same-origin always is). The Vite dev server:
+    allowed-origins: ${DASHBOARD_ALLOWED_ORIGINS:http://localhost:5173}
+    orchestrator-url: ${TRIPPULSE_ORCHESTRATOR_URL:http://localhost:18103}
+    comms-url: ${TRIPPULSE_COMMS_URL:http://localhost:18105}
+    downstream-timeout: 5s
+    token:
+      ttl: ${DASHBOARD_TOKEN_TTL:60m}
+      # A PEM (PKCS#8) RSA private key. Empty: a new key on every start, so tokens end with the
+      # process. Run more than one dashboard instance only with a shared key.
+      private-key-location: ${DASHBOARD_SIGNING_KEY_LOCATION:}
+    login:
+      max-failures: 5
+      window: 5m
+    # Demo accounts. Passwords come from the environment (see .env.example); an account without
+    # one is not created. In production sign-in would be an identity provider's job.
+    users:
+      - username: agent
+        name: Demo Agent
+        password: ${DASHBOARD_AGENT_PASSWORD:}
+        roles: [AGENT]
+      - username: admin
+        name: Demo Admin
+        password: ${DASHBOARD_ADMIN_PASSWORD:}
+        roles: [ADMIN]
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, prometheus, metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+  metrics:
+    tags:
+      service: ${spring.application.name}
+
+logging:
+  level:
+    org.apache.kafka: WARN
