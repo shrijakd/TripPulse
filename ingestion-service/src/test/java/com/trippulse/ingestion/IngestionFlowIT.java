@@ -46,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.context.annotation.Import(com.trippulse.security.test.TestJwts.Decoder.class)
 class IngestionFlowIT {
 
     static final Network NETWORK = Network.newNetwork();
@@ -91,6 +92,12 @@ class IngestionFlowIT {
 
     @Autowired
     TestRestTemplate http;
+
+    /** The API needs a token: these tests call it as an admin. */
+    @org.junit.jupiter.api.BeforeEach
+    void authenticate() {
+        com.trippulse.security.test.TestJwts.actAs(http, com.trippulse.security.test.TestJwts.admin());
+    }
 
     private ResponseEntity<String> postFlight(String updateId) {
         HttpHeaders headers = new HttpHeaders();

@@ -25,7 +25,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+/**
+ * Feeds are machine-to-machine webhooks: these requests carry no token, and the real security
+ * configuration lets them through.
+ */
 @WebMvcTest(controllers = FeedController.class, properties = "trippulse.simulator.enabled=false")
+@org.springframework.context.annotation.Import({com.trippulse.ingestion.config.SecurityConfig.class,
+        com.trippulse.security.test.TestJwts.Decoder.class})
 class FeedControllerTest {
 
     private static final String FLIGHT = """

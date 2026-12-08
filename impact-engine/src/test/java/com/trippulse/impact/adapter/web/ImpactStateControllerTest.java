@@ -29,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(ImpactStateController.class)
+@org.springframework.context.annotation.Import({com.trippulse.impact.config.SecurityConfig.class, com.trippulse.security.test.TestJwts.MockMvcAsAgent.class})
 class ImpactStateControllerTest {
 
     @Autowired
@@ -79,5 +80,14 @@ class ImpactStateControllerTest {
         mvc.perform(get("/api/v1/impact/index/LOC:FCO"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().string("Retry-After", "5"));
+    }
+
+    @org.junit.jupiter.api.Test
+    void needsAnAgentToken() throws Exception {
+        mvc.perform(get("/api/v1/impact/episodes").header(org.springframework.http.HttpHeaders.AUTHORIZATION, ""))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/impact/episodes").header(org.springframework.http.HttpHeaders.AUTHORIZATION,
+                        com.trippulse.security.test.TestJwts.noRoles()))
+                .andExpect(status().isForbidden());
     }
 }

@@ -28,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = SimulatorController.class)
+@org.springframework.context.annotation.Import({com.trippulse.ingestion.config.SecurityConfig.class, com.trippulse.security.test.TestJwts.MockMvcAsAdmin.class})
 class SimulatorControllerTest {
 
     private static final Instant T = Instant.parse("2026-12-07T08:00:00Z");
@@ -104,5 +105,19 @@ class SimulatorControllerTest {
         when(seeder.seed(0, 42)).thenThrow(new IllegalArgumentException("count must be 1..20000"));
 
         mvc.perform(post("/api/v1/simulator/bookings?count=0")).andExpect(status().isBadRequest());
+    }
+
+    @org.junit.jupiter.api.Test
+    void agentsMayLookButOnlyAdminsMayPlayOrSeed() throws Exception {
+        String agent = com.trippulse.security.test.TestJwts.agent();
+        mvc.perform(get("/api/v1/simulator/scenarios").header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/v1/simulator/scenarios/storm-closes-airport/runs")
+                        .header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/simulator/bookings?count=5").header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/simulator/bookings?count=5").header(org.springframework.http.HttpHeaders.AUTHORIZATION, ""))
+                .andExpect(status().isUnauthorized());
     }
 }

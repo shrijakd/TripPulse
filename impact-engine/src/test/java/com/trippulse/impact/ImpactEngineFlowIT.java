@@ -74,6 +74,7 @@ import static org.awaitility.Awaitility.await;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.context.annotation.Import(com.trippulse.security.test.TestJwts.Decoder.class)
 class ImpactEngineFlowIT {
 
     static final int PARTITIONS = 4;
@@ -125,6 +126,12 @@ class ImpactEngineFlowIT {
 
     @Autowired
     TestRestTemplate http;
+
+    /** The API needs a token: these tests call it as an agent. */
+    @org.junit.jupiter.api.BeforeEach
+    void authenticate() {
+        com.trippulse.security.test.TestJwts.actAs(http, com.trippulse.security.test.TestJwts.agent());
+    }
 
     // ---- tests ----------------------------------------------------------------------------
 

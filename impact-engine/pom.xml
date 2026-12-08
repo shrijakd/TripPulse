@@ -27,6 +27,10 @@
             <groupId>com.trippulse</groupId>
             <artifactId>trippulse-contracts</artifactId>
         </dependency>
+        <dependency>
+            <groupId>com.trippulse</groupId>
+            <artifactId>trippulse-security</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -61,8 +65,19 @@
             <scope>test</scope>
         </dependency>
         <dependency>
+            <groupId>com.trippulse</groupId>
+            <artifactId>trippulse-security</artifactId>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

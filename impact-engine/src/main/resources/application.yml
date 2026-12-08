@@ -27,6 +27,10 @@ server:
   shutdown: graceful
 
 trippulse:
+  # Access tokens come from the ops dashboard; see rebooking-orchestrator/application.yml.
+  security:
+    jwt:
+      jwk-set-uri: ${TRIPPULSE_JWT_JWK_SET_URI:http://localhost:18106/.well-known/jwks.json}
   impact:
     partitions: 12
     verify-partitions: ${VERIFY_PARTITIONS:true}
