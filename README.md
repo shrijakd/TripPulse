@@ -5,12 +5,14 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 6 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
+> **Status: complete (all 7 phases).** Domain model, Avro contracts, local infrastructure, the
 > ingestion service with its scenario simulator, the Kafka Streams impact engine, the rebooking
-> saga with its supplier adapters, the AI communication service, and the live ops dashboard with
-> JWT security across every API. Observability, load tests and the Helm chart arrive in phase 7.
+> saga with its supplier adapters, the AI communication service, the live ops dashboard with JWT
+> security across every API, end-to-end tracing with metrics, SLO alerts and Grafana dashboards,
+> a k6 load test, and a Helm chart for Kubernetes. Open item: under the load test's storms the
+> 2-second decision target is not met yet (see [Load test](#load-test-a-storm-against-the-2-second-target)).
 
-## Architecture (target)
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -41,11 +43,14 @@ flowchart LR
 | `rebooking-orchestrator/` | Saga per impact: find alternatives, approval gate, hold, confirm, cancel originals, compensation. Postgres saga store + transactional outbox, Redis idempotency and booking locks, DLT. |
 | `supplier-adapters/` | One API for hotel, tour, guide and coach suppliers (simulated, deterministic), each behind its own Resilience4j retry, circuit breaker and bulkhead. Chaos switches for demos. |
 | `trippulse-security/` | Shared Spring Security setup: stateless JWT resource server, role mapping (admin implies agent), RS256-only validation. Its test-jar mints tokens for every service's tests. |
+| `trippulse-observability/` | Shared tracing and metrics setup: OpenTelemetry export, Kafka observation, latency histograms, trace-context helpers for the hops the frameworks miss. Its test-jar gives tests an in-memory tracer. |
 | `ai-communication-service/` | A customer message and an agent summary per saga outcome. Spring AI (Anthropic, OpenAI or Ollama, or none), prompt templates, structured output, deterministic guardrails, a multilingual fallback template, a Postgres message log. |
 | `ops-dashboard/` | The live operations view and the token issuer. Projects five topics into memory, pushes batched deltas over STOMP, relays approve / reject / retry to the orchestrator with the caller's token. React + TypeScript UI in `ops-dashboard/ui`, built into the jar by Maven. |
 | `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
 | `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
-| `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
+| `infra/` | Topic definitions, Postgres init scripts; `infra/observability/`: Prometheus config, recording and alert rules with their tests, Tempo config, Grafana provisioning and the dashboard generator. |
+| `load-test/` | The k6 storm test: partner feed traffic plus waves of real disruptions, checked against the 2-second decision SLO. |
+| `deploy/helm/trippulse/` | Helm chart for the six services, with unit tests and production-like example values. |
 | `docs/adr/` | Architecture decision records: the *why* behind each choice. |
 | `docker-compose.yml` | The whole local stack. |
 
@@ -66,7 +71,10 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 |---|---|
 | Kafka (from host) | `localhost:19092` |
 | Schema Registry | http://localhost:18081 |
-| Kafka UI | http://localhost:18080 |
+| Kafka UI (optional: `docker compose --profile tools up -d kafka-ui`) | http://localhost:18080 |
+| **Grafana** | **http://localhost:13000** (dashboards open without sign-in; admin `admin` / `admin-demo-pass`) |
+| Prometheus | http://localhost:19090 (targets, rules, alerts) |
+| Tempo | http://localhost:13200 (query traces through Grafana's Explore) |
 | PostgreSQL | `localhost:15432`, admin `trippulse_admin` / `trippulse_admin` |
 | Redis | `localhost:16379` |
 | ingestion-service | http://localhost:18101 (`/actuator/health`, `/actuator/prometheus`) |
@@ -80,10 +88,11 @@ Host ports are offset from the defaults so TripPulse can run next to other local
 Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
 delete the data volumes.
 
-The integration tests start their own Kafka, Schema Registry, Postgres and Redis containers.
-The full stack already uses about 2 GB, so with both running, give Docker at least 6 GB of
-memory, or run `docker compose stop` before `./mvnw verify`. With less memory, the tests fail at
-random as containers lose their connections.
+Every container has a memory limit and each JVM sizes its heap from it. Idle, the 13 containers
+use about 2.4 GB together (measured on Docker Desktop with 3.5 GB), so the stack fits a laptop.
+The integration tests start their own Kafka, Schema Registry, Postgres and Redis containers: with
+both running, give Docker at least 6 GB of memory, or run `docker compose stop` before
+`./mvnw verify`. With less memory, the tests fail at random as containers lose their connections.
 
 ## Sign in: every API needs a token
 
@@ -353,6 +362,114 @@ The page shows only the buttons the signed-in role may use; the services enforce
 [`http/ops-dashboard.http`](http/ops-dashboard.http) has every request. When a token expires the
 socket closes with code 4401 and the page asks for a new sign-in.
 
+## Observability: follow one disruption through six services
+
+Open Grafana at <http://localhost:13000>. The **TripPulse / Overview** dashboard opens first:
+
+- **Headline**: decision p95, share within 2 s, sagas started, rebooked, LLM messages, services up.
+- **Pipeline**: feed messages in, bookings impacted by severity, saga outcomes, decision latency
+  (p50 / p95 / p99, with exemplars), share of decisions within 2 s, impact assessment latency.
+- **Where the time goes**: saga step and supplier call p95, supplier circuit breakers, Kafka
+  consumer lag, outbox lag, customer messages by mode (LLM or template).
+- **Runtime and traces**: HTTP 5xx ratio, heap after GC, CPU, and the slowest recent traces.
+
+**TripPulse / Service** goes into one service: HTTP routes, Kafka listeners and lag, JVM, database
+pool, Redis, and recent traces.
+
+Every service sends its spans to Tempo, and the trace context travels on every Kafka record, through
+the Streams topology, the saga's thread pool and the outbox. One trace therefore shows a disruption
+end to end: the feed request, the impact assessment, the saga, each supplier call, the outcome
+event and the customer message. To see one, click a dot (an exemplar) on the decision-latency panel,
+or open **Explore → Tempo** and search, for example `{ resource.service.name = "supplier-adapters" }`.
+The **service graph** (Explore → Tempo → Service graph) is drawn from the spans.
+
+Prometheus (<http://localhost:19090>) holds the **SLO and alert rules**: 95 % of decisions within
+2 s, watched by two burn-rate alerts (fast: 1 h and 5 m windows; slow: 6 h and 30 m), and 11
+cause-oriented alerts (service down, Streams threads dead, outbox backlog, consumer lag, supplier
+circuit open, LLM falling back to templates, heap pressure and more). Every alert has a unit test:
+
+```bash
+docker run --rm -v "$PWD/infra/observability/prometheus:/w" --entrypoint promtool \
+  prom/prometheus:v3.16.0 test rules /w/tests/alerts.test.yml
+```
+
+The dashboards are generated: edit `infra/observability/grafana/build_dashboards.py`, then run it
+(CI checks the JSON matches). See [ADR 0013](docs/adr/0013-observability-tracing-and-slo.md).
+
+## Load test: a storm against the 2-second target
+
+```bash
+# A fresh stack (a second run on the same data starts no sagas: the demo flights are already delayed)
+docker compose down -v
+TRACING_SAMPLING_PROBABILITY=0.1 docker compose up -d --wait
+docker compose --profile loadtest run --rm k6
+
+# On a laptop with 8 GB or less: only what the decision needs, no tracing
+TRACING_SAMPLING_PROBABILITY=0 docker compose up -d --wait kafka schema-registry postgres redis \
+  prometheus ops-dashboard ingestion-service impact-engine supplier-adapters rebooking-orchestrator
+docker compose --profile loadtest run --rm --no-deps k6
+```
+
+For 2 minutes, k6 sends 25 partner webhooks per second (10 % re-sends) and, every 20 seconds, a real
+delay on a demo flight that hits about 125 of the 1,000 seeded bookings. When the sagas have
+finished, it reads the orchestrator's decision-latency histogram from Prometheus and checks this
+run's decisions against the SLO. Settings such as `DURATION`, `FEED_RATE`, `BOOKINGS` and
+`SUPPLIER_LATENCY_MS` can be changed with `-e NAME=value`. The run also shows up live on the Grafana
+overview.
+
+**Results: the 2-second target is not met yet.** On the development laptop (7.4 GB RAM, Docker VM
+3.5 GB), the decision-path run gave:
+
+| Sagas | Decision p50 | p95 | Within 2 s | Peak decisions/s | Feed p95 |
+|---|---|---|---|---|---|
+| 870 | 3.9 s | 25 s | 24 % | 15.9 | 216 ms |
+
+With the whole stack running, the VM ran out of memory and the median rose to 33 s. Without that,
+throughput stops at about 16 decisions per second, so a wave of about 125 sagas takes 8 s to clear.
+Allowing 128 concurrent sagas instead of 32 did not raise it, which points to contention on a shared
+resource (database connections, the supplier HTTP path or the Kafka broker). The four runs and the
+next steps are in [ADR 0014](docs/adr/0014-load-testing-with-k6.md).
+
+## Deploy to Kubernetes
+
+`deploy/helm/trippulse` deploys the six services. Kafka, Schema Registry, PostgreSQL, Redis and the
+monitoring stack are expected to exist already, for example from Strimzi, CloudNativePG, a Redis
+chart and kube-prometheus-stack. Create the Secrets, then install:
+
+```bash
+kubectl create namespace trippulse
+# One database password per service that has a database (key = service name)
+kubectl -n trippulse create secret generic trippulse-postgres \
+  --from-literal=rebooking-orchestrator='...' --from-literal=ai-communication-service='...'
+kubectl -n trippulse create secret generic trippulse-dashboard-users \
+  --from-literal=agent-password='...' --from-literal=admin-password='...'
+# The dashboard's token signing key, shared by its replicas (PKCS#8 PEM)
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out signing-key.pem
+kubectl -n trippulse create secret generic trippulse-signing-key --from-file=signing-key.pem
+# Optional, for llm.provider=anthropic or openai
+kubectl -n trippulse create secret generic trippulse-llm --from-literal=anthropic-api-key='...'
+
+helm install trippulse deploy/helm/trippulse -n trippulse \
+  -f deploy/helm/trippulse/ci/production-values.yaml   # a starting point: set your own addresses
+helm test trippulse -n trippulse
+```
+
+What the chart does:
+
+- **Impact engine as a StatefulSet** with a volume per pod, so a restarted pod keeps its Kafka
+  Streams state, and a standby replica of every store for fast failover.
+- **Rolling updates without lost work**: one extra pod at a time, disruption budgets, a `preStop`
+  pause so traffic drains before Spring's graceful shutdown.
+- **Hardened pods**: non-root user 10001, read-only root filesystem, all capabilities dropped,
+  no service account token.
+- **Secrets by reference only**; rendering fails if several dashboard replicas would run without a
+  shared signing key, or an LLM provider is set without a key.
+- **Optional**: CPU autoscaling, an Ingress (feeds and dashboard only), NetworkPolicies, and a
+  ServiceMonitor, PrometheusRule and Grafana dashboards for the Prometheus Operator.
+
+CI runs `helm lint`, 32 helm-unittest cases and kubeconform on the rendered output. See
+[ADR 0015](docs/adr/0015-kubernetes-deployment-with-helm.md).
+
 ## Domain model
 
 ```
@@ -407,6 +524,9 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0010](docs/adr/0010-ai-communication-guardrails-and-fallback.md): AI communication: facts-only prompts, deterministic guardrails, a template that always works
 - [ADR 0011](docs/adr/0011-ops-dashboard-live-projection-and-overrides.md): ops dashboard: in-memory projection from Kafka, STOMP snapshot + deltas, overrides and retry through the orchestrator
 - [ADR 0012](docs/adr/0012-jwt-security-and-roles.md): security: RS256 JWTs issued by the dashboard, verified by every service; roles agent and admin
+- [ADR 0013](docs/adr/0013-observability-tracing-and-slo.md): observability: one trace per disruption, histogram metrics, an SLO on decision latency with burn-rate alerts
+- [ADR 0014](docs/adr/0014-load-testing-with-k6.md): load testing: k6 storms measured end to end from Prometheus, not from HTTP response times
+- [ADR 0015](docs/adr/0015-kubernetes-deployment-with-helm.md): Kubernetes: one Helm chart for the six services, StatefulSet for the Streams state, platform services brought in
 
 ## Roadmap
 
@@ -416,4 +536,4 @@ deliberate, compatible schema change, refresh the snapshots:
 4. ✅ Saga orchestrator, supplier adapters, compensation
 5. ✅ Spring AI communication service
 6. ✅ Ops dashboard over WebSocket, JWT security and roles
-7. Observability, load test, Helm chart, final README
+7. ✅ Observability (traces, metrics, SLO alerts, dashboards), load test, Helm chart
