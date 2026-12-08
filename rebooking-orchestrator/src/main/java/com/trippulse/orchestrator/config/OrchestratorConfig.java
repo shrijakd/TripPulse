@@ -1,5 +1,7 @@
 package com.trippulse.orchestrator.config;
 
+import com.trippulse.observability.ContextPropagation;
+import com.trippulse.observability.TraceHeaders;
 import com.trippulse.orchestrator.adapter.in.kafka.ImpactedBookingListener;
 import com.trippulse.orchestrator.adapter.out.metrics.MicrometerSagaMetrics;
 import com.trippulse.orchestrator.adapter.out.outbox.AvroOutboxEncoder;
@@ -63,8 +65,8 @@ class OrchestratorConfig {
     }
 
     @Bean
-    SagaRepository sagaRepository(JdbcClient jdbc, TransactionTemplate tx) {
-        return new JdbcSagaRepository(jdbc, tx, new AvroOutboxEncoder());
+    SagaRepository sagaRepository(JdbcClient jdbc, TransactionTemplate tx, TraceHeaders tracing) {
+        return new JdbcSagaRepository(jdbc, tx, new AvroOutboxEncoder(tracing::current));
     }
 
     @Bean
@@ -100,8 +102,10 @@ class OrchestratorConfig {
     @Bean(destroyMethod = "close")
     SagaDispatcher sagaDispatcher(SagaRepository repository, SagaExecutor executor, BookingLocks locks, SagaMetrics metrics,
                                   Clock clock, OrchestratorProperties p) {
+        // Propagating: a saga started by a Kafka record runs inside that record's trace.
         return new SagaDispatcher(repository, executor, locks, metrics, clock,
-                Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("saga-", 0).factory()), p.maxConcurrentSagas());
+                ContextPropagation.propagating(Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("saga-", 0).factory())),
+                p.maxConcurrentSagas());
     }
 
     @Bean
@@ -123,8 +127,9 @@ class OrchestratorConfig {
 
     @Bean
     OutboxRelay outboxRelay(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, SpecificRecordBase> outboxKafkaTemplate,
-                            Clock clock, OrchestratorProperties p, MeterRegistry meters) {
-        return new OutboxRelay(jdbc, tx, outboxKafkaTemplate, clock, p.outbox().batchSize(), p.outbox().sendTimeout(), meters);
+                            TraceHeaders tracing, Clock clock, OrchestratorProperties p, MeterRegistry meters) {
+        return new OutboxRelay(jdbc, tx, outboxKafkaTemplate, tracing, clock, p.outbox().batchSize(),
+                p.outbox().sendTimeout(), meters);
     }
 
     @Bean

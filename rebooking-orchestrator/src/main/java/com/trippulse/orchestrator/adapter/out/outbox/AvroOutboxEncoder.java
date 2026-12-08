@@ -23,8 +23,11 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * Saga events to Avro, stored in the outbox as Avro single-object encoding (schema fingerprint plus
@@ -35,6 +38,21 @@ public final class AvroOutboxEncoder implements OutboxEncoder {
 
     public static final String SOURCE = "rebooking-orchestrator";
     public static final String SAGA_ID_HEADER = "tp-saga-id";
+
+    private final Supplier<Map<String, String>> traceContext;
+
+    /**
+     * @param traceContext the current trace context as headers, stored with each row so the relay
+     *                     can continue the saga's trace when it publishes the event later
+     */
+    public AvroOutboxEncoder(Supplier<Map<String, String>> traceContext) {
+        this.traceContext = Objects.requireNonNull(traceContext, "traceContext");
+    }
+
+    /** Without tracing (tests). */
+    public AvroOutboxEncoder() {
+        this(Map::of);
+    }
 
     @Override
     public OutboxRow encode(Saga saga, SagaEvent event) {
@@ -134,12 +152,12 @@ public final class AvroOutboxEncoder implements OutboxEncoder {
         return new TimeWindow(w.start(), w.end());
     }
 
-    private static OutboxRow row(Saga saga, SagaEvent event, String topic, SpecificRecordBase record) {
-        Map<String, String> headers = Map.of(
-                TripPulseHeaders.IDEMPOTENCY_KEY, event.eventId().toString(),
-                TripPulseHeaders.CORRELATION_ID, saga.request().correlationId(),
-                TripPulseHeaders.SOURCE_SERVICE, SOURCE,
-                SAGA_ID_HEADER, saga.id().toString());
+    private OutboxRow row(Saga saga, SagaEvent event, String topic, SpecificRecordBase record) {
+        Map<String, String> headers = new LinkedHashMap<>(traceContext.get());
+        headers.put(TripPulseHeaders.IDEMPOTENCY_KEY, event.eventId().toString());
+        headers.put(TripPulseHeaders.CORRELATION_ID, saga.request().correlationId());
+        headers.put(TripPulseHeaders.SOURCE_SERVICE, SOURCE);
+        headers.put(SAGA_ID_HEADER, saga.id().toString());
         return new OutboxRow(event.eventId(), topic, saga.bookingId(), record.getClass().getSimpleName(), bytes(record), headers);
     }
 

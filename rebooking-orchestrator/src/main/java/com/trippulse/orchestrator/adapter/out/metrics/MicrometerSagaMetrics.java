@@ -14,6 +14,9 @@ import java.util.Locale;
 /**
  * Saga meters. The headline is {@code trippulse.rebooking.decision.latency}: disruption ingested
  * to saga outcome, with an SLO bucket at 2 s, so "p95 under 2 seconds" is one Prometheus query.
+ *
+ * <p>Histogram buckets, not client-side percentiles: percentiles computed in each instance cannot be
+ * combined, buckets from every orchestrator replica add up into one fleet-wide p95.
  */
 public final class MicrometerSagaMetrics implements SagaMetrics {
 
@@ -40,7 +43,9 @@ public final class MicrometerSagaMetrics implements SagaMetrics {
     public void step(SagaStep step, String result, Duration duration) {
         Timer.builder("trippulse.saga.step").description("Saga step attempts")
                 .tag("step", step.name().toLowerCase(Locale.ROOT)).tag("result", result)
-                .publishPercentiles(0.5, 0.95)
+                .publishPercentileHistogram()
+                .minimumExpectedValue(Duration.ofMillis(5))
+                .maximumExpectedValue(Duration.ofSeconds(30))
                 .register(registry).record(duration);
     }
 
@@ -49,7 +54,9 @@ public final class MicrometerSagaMetrics implements SagaMetrics {
         Timer.builder("trippulse.rebooking.decision.latency")
                 .description("From disruption ingestion to rebooking outcome")
                 .tag("outcome", outcome.name().toLowerCase(Locale.ROOT))
-                .publishPercentiles(0.5, 0.95, 0.99)
+                .publishPercentileHistogram()
+                .minimumExpectedValue(Duration.ofMillis(10))
+                .maximumExpectedValue(Duration.ofMinutes(2))
                 .serviceLevelObjectives(Duration.ofMillis(500), Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(5))
                 .register(registry).record(decisionLatency.isNegative() ? Duration.ZERO : decisionLatency);
     }
