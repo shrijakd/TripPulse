@@ -28,6 +28,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(CommunicationController.class)
+@org.springframework.context.annotation.Import({com.trippulse.comms.config.SecurityConfig.class, com.trippulse.security.test.TestJwts.MockMvcAsAgent.class})
 class CommunicationControllerTest {
 
     @Autowired
@@ -99,5 +100,14 @@ class CommunicationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.factSheet").value("CUSTOMER FACTS ..."))
                 .andExpect(jsonPath("$.message.generationMode").value("LLM"));
+    }
+
+    @org.junit.jupiter.api.Test
+    void needsAnAgentToken() throws Exception {
+        mvc.perform(get("/api/v1/communications").header(org.springframework.http.HttpHeaders.AUTHORIZATION, ""))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/communications/stats").header(org.springframework.http.HttpHeaders.AUTHORIZATION,
+                        com.trippulse.security.test.TestJwts.noRoles()))
+                .andExpect(status().isForbidden());
     }
 }

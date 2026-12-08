@@ -24,10 +24,17 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @AutoConfigureObservability
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.springframework.context.annotation.Import(com.trippulse.security.test.TestJwts.Decoder.class)
 class SupplierAdaptersApplicationTest {
 
     @Autowired
     TestRestTemplate http;
+
+    /** The API needs a token: these tests call it as an admin. */
+    @org.junit.jupiter.api.BeforeEach
+    void authenticate() {
+        com.trippulse.security.test.TestJwts.actAs(http, com.trippulse.security.test.TestJwts.admin());
+    }
 
     @AfterEach
     void resetChaos() {

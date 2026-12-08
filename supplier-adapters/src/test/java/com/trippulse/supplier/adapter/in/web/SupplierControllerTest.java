@@ -41,6 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = {SupplierController.class, ChaosController.class})
+@org.springframework.context.annotation.Import({com.trippulse.supplier.config.SecurityConfig.class, com.trippulse.security.test.TestJwts.MockMvcAsAdmin.class})
 class SupplierControllerTest {
 
     static final Instant START = Instant.parse("2026-12-07T15:00:00Z");
@@ -177,5 +178,24 @@ class SupplierControllerTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(delete("/api/v1/chaos")).andExpect(status().isNoContent());
         verify(chaos).reset();
+    }
+
+    @org.junit.jupiter.api.Test
+    void theSupplierApiIsOpenButChaosNeedsAnAdmin() throws Exception {
+        String none = "";
+        String agent = com.trippulse.security.test.TestJwts.agent();
+        // Reaches the controller without a token (and fails validation there, not security).
+        mvc.perform(post("/api/v1/suppliers/tour/alternatives").header(org.springframework.http.HttpHeaders.AUTHORIZATION, none)
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/chaos").header(org.springframework.http.HttpHeaders.AUTHORIZATION, none))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/chaos").header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent))
+                .andExpect(status().isOk());
+        mvc.perform(put("/api/v1/chaos/tour").header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"outage\":true}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(delete("/api/v1/chaos").header(org.springframework.http.HttpHeaders.AUTHORIZATION, agent))
+                .andExpect(status().isForbidden());
     }
 }

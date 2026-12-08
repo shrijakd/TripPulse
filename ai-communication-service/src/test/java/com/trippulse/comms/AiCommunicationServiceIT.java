@@ -75,6 +75,7 @@ import static org.awaitility.Awaitility.await;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "spring.ai.model.chat=scripted")
+@org.springframework.context.annotation.Import(com.trippulse.security.test.TestJwts.Decoder.class)
 class AiCommunicationServiceIT {
 
     static final Network NETWORK = Network.newNetwork();
@@ -185,6 +186,12 @@ class AiCommunicationServiceIT {
 
     @Autowired
     TestRestTemplate http;
+
+    /** The API needs a token: these tests call it as an agent. */
+    @org.junit.jupiter.api.BeforeEach
+    void authenticate() {
+        com.trippulse.security.test.TestJwts.actAs(http, com.trippulse.security.test.TestJwts.agent());
+    }
 
     @Autowired
     JdbcClient jdbc;
