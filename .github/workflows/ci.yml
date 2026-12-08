@@ -62,6 +62,77 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.module }}
           cache-to: type=gha,mode=max,scope=${{ matrix.module }}
 
+  observability:
+    name: Rules, dashboards and load test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.16.0
+      K6_IMAGE: grafana/k6:2.4.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Prometheus config and rules
+        run: |
+          docker run --rm -v "$PWD/infra/observability/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+          docker run --rm -v "$PWD/infra/observability/prometheus:/w:ro" \
+            --entrypoint promtool "$PROMETHEUS_IMAGE" check rules /w/rules/trippulse-recording.yml /w/rules/trippulse-alerts.yml
+
+      # Unit tests for the SLO burn-rate alerts and the rest: synthetic series in, expected alerts out.
+      - name: Test alert rules
+        run: |
+          docker run --rm -v "$PWD/infra/observability/prometheus:/w:ro" \
+            --entrypoint promtool "$PROMETHEUS_IMAGE" test rules /w/tests/alerts.test.yml
+
+      - name: Dashboards match their generator
+        run: python3 infra/observability/grafana/build_dashboards.py --check
+
+      # The Helm chart ships copies of the rules and dashboards: they must not drift.
+      - name: Chart copies are in sync
+        run: |
+          diff -r infra/observability/prometheus/rules deploy/helm/trippulse/files/prometheus
+          diff -r infra/observability/grafana/dashboards deploy/helm/trippulse/files/dashboards
+
+      - name: Load test script parses
+        run: docker run --rm -v "$PWD/load-test:/scripts:ro" "$K6_IMAGE" inspect /scripts/trippulse-load.js > /dev/null
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HELM_IMAGE: alpine/helm:4.3.2
+      UNITTEST_IMAGE: helmunittest/helm-unittest:4.3.2-1.3.0
+      KUBECONFORM_IMAGE: ghcr.io/yannh/kubeconform:v0.8.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint
+        run: |
+          for values in values.yaml ci/production-values.yaml; do
+            docker run --rm -v "$PWD/deploy/helm:/apps" -w /apps "$HELM_IMAGE" \
+              lint trippulse --strict -f "trippulse/$values"
+          done
+
+      - name: Unit tests
+        run: docker run --rm -v "$PWD/deploy/helm:/apps" -w /apps "$UNITTEST_IMAGE" trippulse
+
+      # Render with the defaults and with production-like values, then check every object
+      # against the Kubernetes and Prometheus Operator schemas.
+      - name: Render and validate against Kubernetes schemas
+        run: |
+          mkdir -p rendered
+          for values in values.yaml ci/production-values.yaml; do
+            docker run --rm -v "$PWD/deploy/helm:/apps" -w /apps "$HELM_IMAGE" \
+              template tp trippulse -n trippulse -f "trippulse/$values" > "rendered/$(basename "$values" .yaml).yaml"
+          done
+          docker run --rm -v "$PWD/rendered:/w:ro" "$KUBECONFORM_IMAGE" \
+            -strict -summary -kubernetes-version 1.31.0 \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            /w/values.yaml /w/production-values.yaml
+
   compose:
     name: Validate Docker Compose
     runs-on: ubuntu-latest
