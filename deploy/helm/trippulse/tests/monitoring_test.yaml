@@ -1,0 +1,38 @@
+suite: monitoring
+templates:
+  - templates/monitoring.yaml
+release:
+  name: tp
+  namespace: trippulse
+tests:
+  - it: renders nothing unless the Prometheus Operator objects are asked for
+    asserts:
+      - hasDocuments: { count: 0 }
+
+  - it: scrapes each pod once, under the job name the rules expect
+    set:
+      metrics.serviceMonitor.enabled: true
+    asserts:
+      - isKind: { of: ServiceMonitor }
+      - contains:
+          path: spec.selector.matchExpressions
+          content: { key: trippulse.io/headless, operator: DoesNotExist }
+      - equal: { path: 'spec.endpoints[0].path', value: /actuator/prometheus }
+      - equal: { path: 'spec.endpoints[0].relabelings[0]', value: { targetLabel: job, replacement: trippulse } }
+
+  - it: ships the SLO and alert rules the local stack uses
+    set:
+      metrics.prometheusRule.enabled: true
+    asserts:
+      - isKind: { of: PrometheusRule }
+      - matchRegex: { path: 'spec.groups[0].name', pattern: "^trippulse" }
+      # 5 alert groups + 2 recording groups, as in infra/observability/prometheus/rules
+      - lengthEqual: { path: spec.groups, count: 7 }
+
+  - it: ships the Grafana dashboards as sidecar-labelled config maps
+    set:
+      metrics.grafanaDashboards.enabled: true
+    asserts:
+      - hasDocuments: { count: 2 }
+      - isKind: { of: ConfigMap }
+      - equal: { path: metadata.labels.grafana_dashboard, value: "1" }

@@ -1,0 +1,36 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- range $name, $service := .Values.services }}
+{{- if $service.enabled }}
+{{- $ctx := dict "root" $ "name" $name "service" $service }}
+---
+# {{ $name }}: reachable from pods of this release{{ if or (eq $name "ops-dashboard") (eq $name "ingestion-service") }}, the ingress controller{{ end }} and Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "trippulse.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: trippulse
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.monitoringNamespace }}
+        {{- if or (eq $name "ops-dashboard") (eq $name "ingestion-service") }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Values.networkPolicy.ingressControllerNamespace }}
+        {{- end }}
+      ports:
+        - port: http
+{{- end }}
+{{- end }}
+{{- end }}

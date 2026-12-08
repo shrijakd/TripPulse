@@ -1,0 +1,102 @@
+# What a real deployment sets: rendered and schema-checked in CI next to the defaults.
+image:
+  registry: ghcr.io/example
+  tag: 0.1.0
+  pullPolicy: IfNotPresent
+
+kafka:
+  bootstrapServers: kafka-kafka-bootstrap.kafka:9092
+  replicationFactor: 3
+schemaRegistry:
+  url: http://schema-registry.kafka:8081
+  autoRegisterSchemas: false
+postgres:
+  host: trippulse-db.postgres
+  passwordsSecret: trippulse-postgres
+redis:
+  host: redis-master.redis
+
+auth:
+  usersSecret: trippulse-dashboard-users
+  signingKeySecret: trippulse-signing-key
+  tokenTtl: 30m
+
+llm:
+  provider: anthropic
+  apiKeySecret: trippulse-llm
+
+tracing:
+  otlpEndpoint: http://tempo-distributor.monitoring:4318/v1/traces
+  samplingProbability: 0.1
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels: { release: kube-prometheus-stack }
+  prometheusRule:
+    enabled: true
+    labels: { release: kube-prometheus-stack }
+  grafanaDashboards:
+    enabled: true
+
+ingress:
+  enabled: true
+  className: nginx
+  host: trippulse.example.com
+  tlsSecret: trippulse-tls
+
+networkPolicy:
+  enabled: true
+
+services:
+  ingestion-service:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    env:
+      SIMULATOR_ENABLED: "false"
+  impact-engine:
+    enabled: true
+    replicas: 3
+    resources:
+      requests: { cpu: "1", memory: 1Gi }
+      limits: { memory: 1Gi }
+    persistence: { size: 5Gi, storageClass: gp3 }
+    pdb: { maxUnavailable: 1 }
+    env:
+      STANDBY_REPLICAS: "1"
+  supplier-adapters:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 448Mi }
+      limits: { memory: 448Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+  rebooking-orchestrator:
+    enabled: true
+    replicas: 3
+    resources:
+      requests: { cpu: 500m, memory: 640Mi }
+      limits: { memory: 640Mi }
+    autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 12, targetCPUUtilizationPercentage: 65 }
+    pdb: { minAvailable: 2 }
+  ai-communication-service:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: true, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+  ops-dashboard:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 640Mi }
+      limits: { memory: 640Mi }
+    pdb: { minAvailable: 1 }

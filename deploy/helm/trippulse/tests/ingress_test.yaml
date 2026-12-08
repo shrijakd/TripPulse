@@ -1,0 +1,39 @@
+suite: ingress
+templates:
+  - templates/ingress.yaml
+release:
+  name: tp
+  namespace: trippulse
+tests:
+  - it: is off by default
+    asserts:
+      - hasDocuments: { count: 0 }
+
+  - it: sends partner feeds to ingestion and everything else to the dashboard
+    set:
+      ingress.enabled: true
+      ingress.host: trippulse.example.com
+      ingress.tlsSecret: trippulse-tls
+    asserts:
+      - equal: { path: 'spec.rules[0].host', value: trippulse.example.com }
+      - equal: { path: 'spec.rules[0].http.paths[0].path', value: /api/v1/feeds }
+      - equal: { path: 'spec.rules[0].http.paths[0].backend.service.name', value: tp-trippulse-ingestion-service }
+      - equal: { path: 'spec.rules[0].http.paths[1].path', value: / }
+      - equal: { path: 'spec.rules[0].http.paths[1].backend.service.name', value: tp-trippulse-ops-dashboard }
+      - equal: { path: 'spec.tls[0].secretName', value: trippulse-tls }
+
+  - it: keeps the WebSocket open past nginx's default timeouts
+    set:
+      ingress.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations["nginx.ingress.kubernetes.io/proxy-read-timeout"]
+          value: "3600"
+
+  - it: can keep the feeds private
+    set:
+      ingress.enabled: true
+      ingress.exposeFeeds: false
+    asserts:
+      - lengthEqual: { path: 'spec.rules[0].http.paths', count: 1 }
+      - equal: { path: 'spec.rules[0].http.paths[0].backend.service.name', value: tp-trippulse-ops-dashboard }

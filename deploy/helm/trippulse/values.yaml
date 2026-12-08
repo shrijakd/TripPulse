@@ -1,0 +1,190 @@
+# TripPulse Helm chart values. values.schema.json validates them; `helm install` fails fast on a typo.
+#
+# Minimum to install (see README "Deploy to Kubernetes"):
+#   - kafka.bootstrapServers, schemaRegistry.url, postgres.host, redis.host
+#   - three Secrets: database passwords, dashboard sign-in passwords, the token signing key
+
+# -- Images: <registry>/<repository>/<service>:<tag>, e.g. ghcr.io/acme/trippulse/ingestion-service:0.1.0
+image:
+  registry: ""                 # empty: Docker Hub / a local image (kind load docker-image ...)
+  repository: trippulse
+  tag: ""                      # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# -- Infrastructure TripPulse connects to. Not deployed by this chart.
+kafka:
+  bootstrapServers: kafka:9092
+  replicationFactor: 3         # for the impact engine's internal topics
+schemaRegistry:
+  url: http://schema-registry:8081
+  # Production: false, and register schemas from CI (the schemas are compatibility-tested there).
+  autoRegisterSchemas: true
+postgres:
+  host: postgres
+  port: 5432
+  # Secret with one key per service that has a database: rebooking-orchestrator, ai-communication-service
+  passwordsSecret: trippulse-postgres
+redis:
+  host: redis
+  port: 6379
+
+# -- Sign-in and tokens (the ops dashboard issues every API token).
+auth:
+  # Secret with keys agent-password and admin-password (at least 8 characters each).
+  usersSecret: trippulse-dashboard-users
+  # Secret with key signing-key.pem: an RSA private key (PKCS#8 PEM, 2048 bits or more).
+  #   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out signing-key.pem
+  # Required with more than one dashboard replica: every replica must sign with the same key.
+  # Empty with one replica: a new key per start, so every token ends when the pod restarts.
+  signingKeySecret: trippulse-signing-key
+  tokenTtl: 60m
+
+# -- Customer messages: none | anthropic | openai | ollama. "none" always uses the template.
+llm:
+  provider: none
+  anthropicModel: claude-opus-5-5
+  # Secret with key anthropic-api-key and/or openai-api-key. Optional while provider is none.
+  apiKeySecret: ""
+
+# -- Observability
+tracing:
+  # OTLP/HTTP endpoint of a collector, Tempo or Jaeger, e.g. http://tempo.monitoring:4318/v1/traces.
+  # Empty: spans are still created (trace ids in logs and on Kafka records) but not exported.
+  otlpEndpoint: ""
+  samplingProbability: 0.1
+logging:
+  # ecs | logstash | gelf: one JSON object per line for the log pipeline. Empty: plain text.
+  structuredFormat: ecs
+metrics:
+  # Prometheus Operator: a ServiceMonitor scraping /actuator/prometheus on every service.
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+    labels: {}
+  # Prometheus Operator: the alert and recording rules from infra/observability as a PrometheusRule.
+  prometheusRule:
+    enabled: false
+    labels: {}
+  # Grafana's dashboard sidecar picks up ConfigMaps with this label.
+  grafanaDashboards:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+
+# -- External access. Only two things face the outside: the dashboard (UI, its API, the WebSocket)
+# and the feed webhooks. Every other API stays inside the cluster.
+ingress:
+  enabled: false
+  className: nginx
+  host: trippulse.example.com
+  annotations:
+    # The live dashboard keeps a WebSocket open; the default 60 s idle timeout would cut it.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  tlsSecret: ""
+  exposeFeeds: true            # /api/v1/feeds -> ingestion-service (partners' webhooks)
+
+# -- Only pods of this release (plus the ingress controller, and Prometheus for /actuator) may connect.
+networkPolicy:
+  enabled: false
+  ingressControllerNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+
+serviceAccount:
+  create: true
+  name: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# -- Applied to every service unless the service sets its own.
+defaults:
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  terminationGracePeriodSeconds: 45     # graceful shutdown: finish in-flight requests and records
+
+# -- The services. Each one: enabled, replicas, resources, autoscaling, pdb, env (extra variables).
+services:
+  ingestion-service:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    # The scenario simulator moves the whole system: a demo tool, off in a real deployment.
+    env:
+      SIMULATOR_ENABLED: "false"
+
+  # Kafka Streams with RocksDB state: a StatefulSet, each pod with its own volume, so a restart
+  # resumes from local state instead of replaying the changelog topics. Scale up to the partition
+  # count (12); a standby replica keeps a warm copy of each task on another pod.
+  impact-engine:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 500m, memory: 768Mi }
+      limits: { memory: 768Mi }
+    persistence:
+      size: 2Gi
+      storageClass: ""
+    pdb: { maxUnavailable: 1 }
+    env:
+      STANDBY_REPLICAS: "1"
+      STREAM_THREADS: "2"
+
+  supplier-adapters:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 448Mi }
+      limits: { memory: 448Mi }
+    autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    env: {}
+
+  # Stateless: saga state is in Postgres, per-booking locks in Redis, and the outbox relay uses
+  # SKIP LOCKED, so replicas share the work. More than 12 consumers would sit idle (12 partitions).
+  rebooking-orchestrator:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 500m, memory: 640Mi }
+      limits: { memory: 640Mi }
+    autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    env: {}
+
+  ai-communication-service:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { memory: 512Mi }
+    autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 6, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    env: {}
+
+  # Each replica rebuilds its own view from Kafka; any replica can serve any browser.
+  ops-dashboard:
+    enabled: true
+    replicas: 2
+    resources:
+      requests: { cpu: 250m, memory: 640Mi }
+      limits: { memory: 640Mi }
+    autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 4, targetCPUUtilizationPercentage: 70 }
+    pdb: { minAvailable: 1 }
+    env: {}

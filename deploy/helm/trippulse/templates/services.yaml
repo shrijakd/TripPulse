@@ -1,0 +1,41 @@
+{{- range $name, $service := .Values.services }}
+{{- if $service.enabled }}
+{{- $ctx := dict "root" $ "name" $name "service" $service }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "trippulse.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- if eq $name "impact-engine" }}
+---
+# Stable pod names for the StatefulSet. Labelled so the ServiceMonitor skips it: scraping both
+# Services would count every impact-engine pod twice.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}-headless
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+    trippulse.io/headless: "true"
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "trippulse.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,30 @@
+{{- range $name, $service := .Values.services }}
+{{- if and $service.enabled $service.autoscaling $service.autoscaling.enabled }}
+{{- $ctx := dict "root" $ "name" $name "service" $service }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "trippulse.serviceName" $ctx }}
+  minReplicas: {{ $service.autoscaling.minReplicas }}
+  maxReplicas: {{ $service.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $service.autoscaling.targetCPUUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      # A storm comes in waves: do not give capacity back between two of them.
+      stabilizationWindowSeconds: 300
+{{- end }}
+{{- end }}

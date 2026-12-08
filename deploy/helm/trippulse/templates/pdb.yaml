@@ -1,0 +1,17 @@
+{{- range $name, $service := .Values.services }}
+{{- if and $service.enabled $service.pdb }}
+{{- $ctx := dict "root" $ "name" $name "service" $service }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+spec:
+  {{- toYaml $service.pdb | nindent 2 }}
+  selector:
+    matchLabels:
+      {{- include "trippulse.selectorLabels" $ctx | nindent 6 }}
+{{- end }}
+{{- end }}

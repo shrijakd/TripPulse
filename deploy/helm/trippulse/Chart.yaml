@@ -1,0 +1,15 @@
+apiVersion: v2
+name: trippulse
+description: >-
+  TripPulse, an event-driven travel disruption engine: ingestion, impact engine (Kafka Streams),
+  supplier adapters, rebooking orchestrator (sagas), AI communication service and the live ops
+  dashboard. Kafka, Schema Registry, PostgreSQL and Redis are not part of the chart: point it at
+  managed services or at instances you run with their own operators.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.28.0-0"
+keywords: [kafka, kafka-streams, saga, spring-boot, travel]
+home: https://github.com/shrijakd/TripPulse
+sources:
+  - https://github.com/shrijakd/TripPulse

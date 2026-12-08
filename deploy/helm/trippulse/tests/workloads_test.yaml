@@ -1,0 +1,161 @@
+suite: workloads
+templates:
+  - templates/workloads.yaml
+release:
+  name: tp
+  namespace: trippulse
+tests:
+  - it: renders one workload per enabled service
+    asserts:
+      - hasDocuments:
+          count: 6
+
+  - it: runs the impact engine as a StatefulSet with its own state volume
+    documentSelector: { path: metadata.name, value: tp-trippulse-impact-engine }
+    asserts:
+      - isKind: { of: StatefulSet }
+      - equal: { path: spec.serviceName, value: tp-trippulse-impact-engine-headless }
+      - equal: { path: 'spec.volumeClaimTemplates[0].spec.resources.requests.storage', value: 2Gi }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: streams-state, mountPath: /var/lib/trippulse/streams }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: STREAMS_STATE_DIR, value: /var/lib/trippulse/streams }
+
+  - it: rolls the stateless services one extra pod at a time, never below the replica count
+    documentSelector: { path: metadata.name, value: tp-trippulse-rebooking-orchestrator }
+    asserts:
+      - isKind: { of: Deployment }
+      - equal: { path: spec.replicas, value: 2 }
+      - equal: { path: spec.strategy.rollingUpdate, value: { maxUnavailable: 0, maxSurge: 1 } }
+
+  - it: leaves the replica count to the autoscaler when one is enabled
+    set:
+      services.rebooking-orchestrator.autoscaling.enabled: true
+    documentSelector: { path: metadata.name, value: tp-trippulse-rebooking-orchestrator }
+    asserts:
+      - notExists: { path: spec.replicas }
+
+  - it: runs every container as the image's non-root user with a read-only filesystem
+    documentSelector: { path: metadata.name, value: tp-trippulse-ingestion-service }
+    asserts:
+      - equal: { path: spec.template.spec.securityContext.runAsUser, value: 10001 }
+      - equal: { path: spec.template.spec.securityContext.runAsNonRoot, value: true }
+      - equal: { path: spec.template.spec.automountServiceAccountToken, value: false }
+      - equal: { path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true }
+      - equal: { path: 'spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation', value: false }
+      - equal: { path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL] }
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+
+  - it: probes Spring Boot's liveness and readiness groups
+    documentSelector: { path: metadata.name, value: tp-trippulse-supplier-adapters }
+    asserts:
+      - equal: { path: 'spec.template.spec.containers[0].startupProbe.httpGet.path', value: /actuator/health/liveness }
+      - equal: { path: 'spec.template.spec.containers[0].livenessProbe.httpGet.path', value: /actuator/health/liveness }
+      - equal: { path: 'spec.template.spec.containers[0].readinessProbe.httpGet.path', value: /actuator/health/readiness }
+
+  - it: points every service at the dashboard's key set, Kafka and the trace collector
+    set:
+      tracing.otlpEndpoint: http://tempo:4318/v1/traces
+    documentSelector: { path: metadata.name, value: tp-trippulse-ai-communication-service }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: TRIPPULSE_JWT_JWK_SET_URI, value: "http://tp-trippulse-ops-dashboard:8080/.well-known/jwks.json" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MANAGEMENT_OTLP_TRACING_ENDPOINT, value: "http://tempo:4318/v1/traces" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: MANAGEMENT_TRACING_SAMPLING_PROBABILITY, value: "0.1" }
+
+  - it: reads each service's database password from its own key of the shared secret
+    documentSelector: { path: metadata.name, value: tp-trippulse-rebooking-orchestrator }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: POSTGRES_PASSWORD
+            valueFrom: { secretKeyRef: { name: trippulse-postgres, key: rebooking-orchestrator } }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: SUPPLIER_ADAPTERS_URL, value: "http://tp-trippulse-supplier-adapters:8080" }
+
+  - it: mounts the dashboard's signing key read-only and group-readable
+    documentSelector: { path: metadata.name, value: tp-trippulse-ops-dashboard }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DASHBOARD_SIGNING_KEY_LOCATION, value: file:/etc/trippulse/signing-key/signing-key.pem }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: signing-key, mountPath: /etc/trippulse/signing-key, readOnly: true }
+      - equal: { path: 'spec.template.spec.volumes[1].secret.defaultMode', value: 0440 }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DASHBOARD_ADMIN_PASSWORD
+            valueFrom: { secretKeyRef: { name: trippulse-dashboard-users, key: admin-password } }
+
+  - it: refuses several dashboard replicas without a shared signing key
+    set:
+      auth.signingKeySecret: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: auth.signingKeySecret is required when ops-dashboard runs more than one replica
+
+  - it: allows one dashboard replica with a key generated at start-up
+    set:
+      auth.signingKeySecret: ""
+      services.ops-dashboard.replicas: 1
+    documentSelector: { path: metadata.name, value: tp-trippulse-ops-dashboard }
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: { name: DASHBOARD_SIGNING_KEY_LOCATION, value: file:/etc/trippulse/signing-key/signing-key.pem }
+
+  - it: refuses an LLM provider without an API key secret
+    set:
+      llm.provider: anthropic
+    asserts:
+      - failedTemplate:
+          errorPattern: llm.apiKeySecret is required with llm.provider=anthropic
+
+  - it: reads the LLM key from a secret, never from values
+    set:
+      llm.provider: anthropic
+      llm.apiKeySecret: trippulse-llm
+    documentSelector: { path: metadata.name, value: tp-trippulse-ai-communication-service }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ANTHROPIC_API_KEY
+            valueFrom: { secretKeyRef: { name: trippulse-llm, key: anthropic-api-key, optional: true } }
+
+  - it: adds a service's extra settings after the chart's own
+    set:
+      services.ingestion-service.env.SIMULATOR_ENABLED: "true"
+    documentSelector: { path: metadata.name, value: tp-trippulse-ingestion-service }
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: SIMULATOR_ENABLED, value: "true" }
+
+  - it: leaves out a disabled service
+    set:
+      services.ai-communication-service.enabled: false
+    asserts:
+      - hasDocuments: { count: 5 }
+
+  - it: pulls from the configured registry with the chart's app version by default
+    set:
+      image.registry: ghcr.io/example
+    documentSelector: { path: metadata.name, value: tp-trippulse-impact-engine }
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/example/trippulse/impact-engine:0.1.0

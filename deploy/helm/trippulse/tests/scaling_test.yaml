@@ -1,0 +1,39 @@
+suite: services, autoscaling and disruption budgets
+release:
+  name: tp
+  namespace: trippulse
+tests:
+  - it: gives the impact engine a headless service that the ServiceMonitor skips
+    template: templates/services.yaml
+    documentSelector: { path: metadata.name, value: tp-trippulse-impact-engine-headless }
+    asserts:
+      - equal: { path: spec.clusterIP, value: None }
+      - equal: { path: 'metadata.labels["trippulse.io/headless"]', value: "true" }
+
+  - it: renders a ClusterIP service for each service plus the headless one
+    template: templates/services.yaml
+    asserts:
+      - hasDocuments: { count: 7 }
+
+  - it: renders no autoscalers by default
+    template: templates/autoscaling.yaml
+    asserts:
+      - hasDocuments: { count: 0 }
+
+  - it: scales a service on CPU and holds capacity between waves
+    template: templates/autoscaling.yaml
+    set:
+      services.rebooking-orchestrator.autoscaling: { enabled: true, minReplicas: 3, maxReplicas: 12, targetCPUUtilizationPercentage: 65 }
+    asserts:
+      - hasDocuments: { count: 1 }
+      - equal: { path: spec.scaleTargetRef.name, value: tp-trippulse-rebooking-orchestrator }
+      - equal: { path: spec.maxReplicas, value: 12 }
+      - equal: { path: 'spec.metrics[0].resource.target.averageUtilization', value: 65 }
+      - equal: { path: spec.behavior.scaleDown.stabilizationWindowSeconds, value: 300 }
+
+  - it: keeps one impact-engine pod at most out at a time
+    template: templates/pdb.yaml
+    documentSelector: { path: metadata.name, value: tp-trippulse-impact-engine }
+    asserts:
+      - equal: { path: spec.maxUnavailable, value: 1 }
+      - equal: { path: 'spec.selector.matchLabels["app.kubernetes.io/name"]', value: impact-engine }

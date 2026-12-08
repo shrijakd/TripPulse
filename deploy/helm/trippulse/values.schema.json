@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "TripPulse chart values",
+  "type": "object",
+  "required": ["image", "kafka", "schemaRegistry", "postgres", "redis", "auth", "services"],
+  "definitions": {
+    "nonEmpty": { "type": "string", "minLength": 1 },
+    "resources": {
+      "type": "object",
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": { "type": "object", "required": ["cpu", "memory"] },
+        "limits": { "type": "object", "required": ["memory"] }
+      }
+    },
+    "autoscaling": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "minReplicas": { "type": "integer", "minimum": 1 },
+        "maxReplicas": { "type": "integer", "minimum": 1 },
+        "targetCPUUtilizationPercentage": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "pdb": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "minAvailable": { "type": ["integer", "string"] },
+        "maxUnavailable": { "type": ["integer", "string"] }
+      },
+      "additionalProperties": false
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "service": {
+      "type": "object",
+      "required": ["enabled", "replicas", "resources"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "resources": { "$ref": "#/definitions/resources" },
+        "autoscaling": { "$ref": "#/definitions/autoscaling" },
+        "pdb": { "$ref": "#/definitions/pdb" },
+        "env": { "$ref": "#/definitions/env" },
+        "nodeSelector": { "type": "object" },
+        "tolerations": { "type": "array" },
+        "persistence": {
+          "type": "object",
+          "required": ["size"],
+          "properties": {
+            "size": { "$ref": "#/definitions/nonEmpty" },
+            "storageClass": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "required": ["repository", "pullPolicy"],
+      "properties": {
+        "registry": { "type": "string" },
+        "repository": { "$ref": "#/definitions/nonEmpty" },
+        "tag": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": { "type": "array" },
+    "kafka": {
+      "type": "object",
+      "required": ["bootstrapServers"],
+      "properties": {
+        "bootstrapServers": { "$ref": "#/definitions/nonEmpty" },
+        "replicationFactor": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "schemaRegistry": {
+      "type": "object",
+      "required": ["url"],
+      "properties": {
+        "url": { "type": "string", "pattern": "^https?://" },
+        "autoRegisterSchemas": { "type": "boolean" }
+      }
+    },
+    "postgres": {
+      "type": "object",
+      "required": ["host", "port", "passwordsSecret"],
+      "properties": {
+        "host": { "$ref": "#/definitions/nonEmpty" },
+        "port": { "type": "integer" },
+        "passwordsSecret": { "$ref": "#/definitions/nonEmpty" }
+      }
+    },
+    "redis": {
+      "type": "object",
+      "required": ["host", "port"],
+      "properties": {
+        "host": { "$ref": "#/definitions/nonEmpty" },
+        "port": { "type": "integer" }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "required": ["usersSecret"],
+      "properties": {
+        "usersSecret": { "$ref": "#/definitions/nonEmpty" },
+        "signingKeySecret": { "type": "string" },
+        "tokenTtl": { "type": "string", "pattern": "^[0-9]+[smh]$" }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "provider": { "enum": ["none", "anthropic", "openai", "ollama"] },
+        "anthropicModel": { "type": "string" },
+        "apiKeySecret": { "type": "string" }
+      }
+    },
+    "tracing": {
+      "type": "object",
+      "properties": {
+        "otlpEndpoint": { "type": "string" },
+        "samplingProbability": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "logging": {
+      "type": "object",
+      "properties": {
+        "structuredFormat": { "enum": ["", "ecs", "logstash", "gelf"] }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string" },
+        "className": { "type": "string" },
+        "tlsSecret": { "type": "string" },
+        "exposeFeeds": { "type": "boolean" },
+        "annotations": { "type": "object" }
+      }
+    },
+    "services": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ingestion-service", "impact-engine", "supplier-adapters", "rebooking-orchestrator",
+        "ai-communication-service", "ops-dashboard"],
+      "properties": {
+        "ingestion-service": { "$ref": "#/definitions/service" },
+        "impact-engine": {
+          "allOf": [
+            { "$ref": "#/definitions/service" },
+            {
+              "required": ["persistence"],
+              "properties": {
+                "replicas": { "maximum": 12 },
+                "autoscaling": { "properties": { "enabled": { "const": false } } }
+              }
+            }
+          ]
+        },
+        "supplier-adapters": { "$ref": "#/definitions/service" },
+        "rebooking-orchestrator": { "$ref": "#/definitions/service" },
+        "ai-communication-service": { "$ref": "#/definitions/service" },
+        "ops-dashboard": { "$ref": "#/definitions/service" }
+      }
+    }
+  }
+}

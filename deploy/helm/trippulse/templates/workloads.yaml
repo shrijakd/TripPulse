@@ -1,0 +1,52 @@
+{{- include "trippulse.validate" . -}}
+{{- range $name, $service := .Values.services }}
+{{- if $service.enabled }}
+{{- $ctx := dict "root" $ "name" $name "service" $service }}
+{{- $stateful := eq $name "impact-engine" }}
+---
+# The impact engine keeps Kafka Streams state (RocksDB) on disk: a StatefulSet gives each pod its
+# own volume back after a restart, so it does not rebuild its stores from the changelog topics.
+apiVersion: apps/v1
+kind: {{ ternary "StatefulSet" "Deployment" $stateful }}
+metadata:
+  name: {{ include "trippulse.serviceName" $ctx }}
+  labels:
+    {{- include "trippulse.serviceLabels" $ctx | nindent 4 }}
+spec:
+  {{- if not (and $service.autoscaling $service.autoscaling.enabled) }}
+  replicas: {{ $service.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "trippulse.selectorLabels" $ctx | nindent 6 }}
+  {{- if $stateful }}
+  serviceName: {{ include "trippulse.serviceName" $ctx }}-headless
+  # Pods start and stop together: Kafka Streams rebalances tasks as members come and go anyway.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Delete
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: streams-state
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $service.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $service.persistence.size }}
+  {{- else }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  template:
+    {{- include "trippulse.podTemplate" $ctx | nindent 4 }}
+{{- end }}
+{{- end }}

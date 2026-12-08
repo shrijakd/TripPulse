@@ -1,0 +1,39 @@
+# `helm test <release>`: asks every enabled service whether it is ready (Kafka, database and Redis
+# reachable), and checks that the dashboard publishes its token key set.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "trippulse.fullname" . }}-test-ready
+  labels:
+    {{- include "trippulse.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    {{- toYaml .Values.podSecurityContext | nindent 4 }}
+  containers:
+    - name: ready
+      image: busybox:1.37
+      securityContext:
+        {{- toYaml .Values.securityContext | nindent 8 }}
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 32Mi }
+      command:
+        - sh
+        - -c
+        - |
+          set -e
+          {{- range $name, $service := .Values.services }}
+          {{- if $service.enabled }}
+          echo "{{ $name }}: $(wget -qO- {{ include "trippulse.url" (dict "root" $ "name" $name) }}/actuator/health/readiness)"
+          wget -qO- {{ include "trippulse.url" (dict "root" $ "name" $name) }}/actuator/health/readiness | grep -q '"UP"'
+          {{- end }}
+          {{- end }}
+          {{- if (index .Values.services "ops-dashboard").enabled }}
+          wget -qO- {{ include "trippulse.url" (dict "root" . "name" "ops-dashboard") }}/.well-known/jwks.json | grep -q '"keys"'
+          echo "token key set published"
+          {{- end }}

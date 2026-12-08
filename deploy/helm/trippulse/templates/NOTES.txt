@@ -1,0 +1,30 @@
+TripPulse {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Check that every service became ready:
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+{{- if .Values.ingress.enabled }}
+
+Ops dashboard: http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- if .Values.ingress.exposeFeeds }}
+Feed webhooks: http{{ if .Values.ingress.tlsSecret }}s{{ end }}://{{ .Values.ingress.host }}/api/v1/feeds/...
+{{- end }}
+{{- else }}
+
+Ops dashboard (no ingress):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trippulse.serviceName" (dict "root" . "name" "ops-dashboard") }} 18106:8080
+  then open http://localhost:18106
+{{- end }}
+
+Sign in as "agent" or "admin" with the passwords in Secret "{{ .Values.auth.usersSecret }}".
+{{- if not .Values.auth.signingKeySecret }}
+
+WARNING: no auth.signingKeySecret. The dashboard makes a new signing key on every start, so all
+tokens stop working whenever its pod restarts. Fine for a trial, not for real use.
+{{- end }}
+{{- if not .Values.tracing.otlpEndpoint }}
+
+Tracing: spans are created but not exported. Set tracing.otlpEndpoint to send them to Tempo,
+Jaeger or an OpenTelemetry collector.
+{{- end }}

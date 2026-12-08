@@ -1,0 +1,61 @@
+{{- $m := .Values.metrics }}
+{{- if $m.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "trippulse.fullname" . }}
+  labels:
+    {{- include "trippulse.labels" . | nindent 4 }}
+    {{- with $m.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: trippulse
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      # One target per pod: skip the impact engine's headless service.
+      - { key: trippulse.io/headless, operator: DoesNotExist }
+  endpoints:
+    - port: http
+      path: /actuator/prometheus
+      interval: {{ $m.serviceMonitor.interval }}
+      # The rules and dashboards key on job="trippulse", as in the local stack.
+      relabelings:
+        - targetLabel: job
+          replacement: trippulse
+{{- end }}
+{{- if $m.prometheusRule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "trippulse.fullname" . }}
+  labels:
+    {{- include "trippulse.labels" . | nindent 4 }}
+    {{- with $m.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+  {{- range $path, $_ := .Files.Glob "files/prometheus/*.yml" }}
+  {{- $rules := $.Files.Get $path | fromYaml }}
+  {{- toYaml $rules.groups | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- if $m.grafanaDashboards.enabled }}
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.json" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-%s" (include "trippulse.fullname" $) (base $path | trimSuffix ".json") | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "trippulse.labels" $ | nindent 4 }}
+    {{- toYaml $m.grafanaDashboards.labels | nindent 4 }}
+data:
+  {{ base $path }}: |-
+    {{- $.Files.Get $path | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,32 @@
+suite: network policies
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: tp
+  namespace: trippulse
+set:
+  networkPolicy.enabled: true
+tests:
+  - it: renders one policy per service
+    asserts:
+      - hasDocuments: { count: 6 }
+      - isKind: { of: NetworkPolicy }
+
+  - it: lets the ingress controller reach the dashboard
+    documentSelector: { path: metadata.name, value: tp-trippulse-ops-dashboard }
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content: { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }
+
+  - it: keeps the orchestrator reachable only from the release and Prometheus
+    documentSelector: { path: metadata.name, value: tp-trippulse-rebooking-orchestrator }
+    asserts:
+      - lengthEqual: { path: 'spec.ingress[0].from', count: 2 }
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            podSelector: { matchLabels: { app.kubernetes.io/part-of: trippulse, app.kubernetes.io/instance: tp } }
+      - contains:
+          path: spec.ingress[0].from
+          content: { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }

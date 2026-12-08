@@ -1,0 +1,43 @@
+{{- if .Values.ingress.enabled }}
+{{- $dashboard := include "trippulse.serviceName" (dict "root" . "name" "ops-dashboard") }}
+{{- $ingestion := include "trippulse.serviceName" (dict "root" . "name" "ingestion-service") }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "trippulse.fullname" . }}
+  labels:
+    {{- include "trippulse.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tlsSecret }}
+  tls:
+    - hosts: [{{ $.Values.ingress.host | quote }}]
+      secretName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          {{- if .Values.ingress.exposeFeeds }}
+          # Partner webhooks. Everything else of the ingestion service (the simulator) stays inside.
+          - path: /api/v1/feeds
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $ingestion }}
+                port: { name: http }
+          {{- end }}
+          # The dashboard: UI, sign-in, its API (which relays overrides) and the WebSocket.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $dashboard }}
+                port: { name: http }
+{{- end }}

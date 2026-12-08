@@ -1,0 +1,41 @@
+# Recording rules: the few expressions that dashboards and alerts share, computed once.
+#
+# The decision-latency SLO: 95 % of rebooking decisions within 2 seconds of the disruption entering
+# TripPulse (trippulse.rebooking.decision.latency, measured by the orchestrator). The 2 s bucket is
+# published explicitly, so the ratio is exact, not interpolated.
+groups:
+  - name: trippulse-slo
+    rules:
+      - record: trippulse:decision_latency:good_ratio_rate5m
+        expr: |
+          sum(rate(trippulse_rebooking_decision_latency_seconds_bucket{le="2.0"}[5m]))
+          /
+          sum(rate(trippulse_rebooking_decision_latency_seconds_count[5m]))
+      - record: trippulse:decision_latency:good_ratio_rate30m
+        expr: |
+          sum(rate(trippulse_rebooking_decision_latency_seconds_bucket{le="2.0"}[30m]))
+          /
+          sum(rate(trippulse_rebooking_decision_latency_seconds_count[30m]))
+      - record: trippulse:decision_latency:good_ratio_rate1h
+        expr: |
+          sum(rate(trippulse_rebooking_decision_latency_seconds_bucket{le="2.0"}[1h]))
+          /
+          sum(rate(trippulse_rebooking_decision_latency_seconds_count[1h]))
+      - record: trippulse:decision_latency:good_ratio_rate6h
+        expr: |
+          sum(rate(trippulse_rebooking_decision_latency_seconds_bucket{le="2.0"}[6h]))
+          /
+          sum(rate(trippulse_rebooking_decision_latency_seconds_count[6h]))
+      - record: trippulse:decision_latency_seconds:p95_rate5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(trippulse_rebooking_decision_latency_seconds_bucket[5m])))
+
+  - name: trippulse-pipeline
+    rules:
+      - record: service:http_server_requests:error_ratio_rate5m
+        expr: |
+          sum by (service) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+          /
+          sum by (service) (rate(http_server_requests_seconds_count[5m]))
+      # NaN (a partition with nothing fetched yet) fails ">= 0", so it never hides a real value.
+      - record: service_topic:kafka_consumer_lag:max
+        expr: max by (service, topic) (kafka_consumer_fetch_manager_records_lag_max >= 0)
