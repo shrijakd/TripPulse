@@ -1,9 +1,19 @@
 ### Supplier adapters (http://localhost:18104). Run top to bottom in IntelliJ or the VS Code REST Client.
 @base = http://localhost:18104
+@dashboard = http://localhost:18106
+
+### Sign in first: every API takes a token from the ops dashboard. Admin may do everything;
+### agent may read and approve/reject/retry. Passwords come from your .env (demo defaults here).
+# @name login
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "admin-demo-pass" }
 
 ### Alternatives for a tour the traveller can no longer make (original 14:00-17:00, available from 17:00)
 # @name search
 POST {{base}}/api/v1/suppliers/tour/alternatives
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 {
@@ -18,6 +28,7 @@ Content-Type: application/json
 ### Hold the first offer. Sending the same Idempotency-Key again returns the same hold (200, Idempotent-Replayed).
 # @name hold
 POST {{base}}/api/v1/suppliers/tour/holds
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 Idempotency-Key: demo-hold-1
 
@@ -25,38 +36,47 @@ Idempotency-Key: demo-hold-1
 
 ### Confirm the hold: returns the new reservation reference
 POST {{base}}/api/v1/suppliers/tour/holds/{{hold.response.body.holdId}}/confirm
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Release (or cancel the confirmation). Idempotent.
 DELETE {{base}}/api/v1/suppliers/tour/holds/{{hold.response.body.holdId}}
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Cancel an original reservation by reference
 POST {{base}}/api/v1/suppliers/hotel/reservations/TP-ABC123/cancellation
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### --- Chaos ---------------------------------------------------------------------------------
 
 ### Current faults
 GET {{base}}/api/v1/chaos
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Tour holds fail (searches still work): sagas hold the hotel, fail the tour, then compensate
 PUT {{base}}/api/v1/chaos/tour
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 { "outage": true, "operations": ["hold"] }
 
 ### Flaky hotels: 30% of calls fail and are retried by Resilience4j
 PUT {{base}}/api/v1/chaos/hotel
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 { "failureRate": 0.3 }
 
 ### Slow coaches: 2 s per call trips the breaker's slow-call threshold
 PUT {{base}}/api/v1/chaos/coach
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 { "latencyMs": 2000 }
 
 ### Clear all faults and close every breaker
 DELETE {{base}}/api/v1/chaos
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Breaker states (also in /actuator/health and /actuator/prometheus)
 GET {{base}}/actuator/circuitbreakers
+Authorization: Bearer {{login.response.body.accessToken}}

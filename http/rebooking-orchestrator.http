@@ -1,36 +1,54 @@
 ### Rebooking orchestrator (http://localhost:18103)
 @base = http://localhost:18103
+@dashboard = http://localhost:18106
+
+### Sign in first: every API takes a token from the ops dashboard. Admin may do everything;
+### agent may read and approve/reject/retry. Passwords come from your .env (demo defaults here).
+# @name login
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "admin-demo-pass" }
 
 ### Latest sagas
 GET {{base}}/api/v1/sagas?limit=20
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Sagas waiting for an agent (plans that cancel items, or change more than max-auto-changes)
 # @name waiting
 GET {{base}}/api/v1/sagas?status=AWAITING_APPROVAL
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Sagas that needed a person
 GET {{base}}/api/v1/sagas?status=FAILED
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### One saga with its plan, holds and decision
 GET {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}
+Authorization: Bearer {{login.response.body.accessToken}}
 
-### Approve: the saga now holds and confirms the plan. Phase 6 takes the agent from the JWT instead.
+### Approve: the saga now holds and confirms the plan. Who decided is taken from the token.
 POST {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}/approve
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
-{ "decidedBy": "agent-7", "note": "customer agreed by phone" }
+{ "note": "customer agreed by phone" }
 
 ### Reject: the saga ends REJECTED, nothing changes at the suppliers
 POST {{base}}/api/v1/sagas/{{waiting.response.body.$[0].sagaId}}/reject
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
-{ "decidedBy": "agent-7", "reason": "customer prefers a refund" }
+{ "reason": "customer prefers a refund" }
 
 ### Items TripPulse has changed on a booking
 GET {{base}}/api/v1/bookings/BK-00001/items
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Health (db, redis, outbox lag) and the end-to-end latency SLO metric
 GET {{base}}/actuator/health
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ###
 GET {{base}}/actuator/metrics/trippulse.rebooking.decision.latency
+Authorization: Bearer {{login.response.body.accessToken}}

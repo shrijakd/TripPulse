@@ -1,0 +1,47 @@
+### Ops dashboard (http://localhost:18106): sign-in, the live snapshot and overrides.
+### The UI itself is at http://localhost:18106 in a browser.
+@dashboard = http://localhost:18106
+
+### Sign in as an agent (approve, reject, retry of compensated/rejected sagas)
+# @name login
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "agent", "password": "agent-demo-pass" }
+
+### Who am I, and until when
+GET {{dashboard}}/api/v1/auth/me
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### Wrong password: 401, and after 5 failures from one address, 429 with Retry-After
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "agent", "password": "not-the-password" }
+
+### The public key every service uses to check tokens (open)
+GET {{dashboard}}/.well-known/jwks.json
+
+### Everything on screen right now, with the version the live feed continues from
+# @name snapshot
+GET {{dashboard}}/api/v1/ops/snapshot
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### The orchestrator's full record of a saga, fetched with your token
+GET {{dashboard}}/api/v1/ops/sagas/{{snapshot.response.body.sagas[0].sagaId}}
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### Override: approve | reject | retry. The note becomes the rejection reason for reject.
+### The orchestrator decides whether it is allowed (state, role) and its answer is passed back.
+POST {{dashboard}}/api/v1/ops/sagas/{{snapshot.response.body.sagas[0].sagaId}}/retry
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{ "note": "supplier is back" }
+
+### Messages sent for a booking (from the communication service)
+GET {{dashboard}}/api/v1/ops/bookings/{{snapshot.response.body.bookings[0].bookingId}}/messages
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### No token: 401
+GET {{dashboard}}/api/v1/ops/snapshot

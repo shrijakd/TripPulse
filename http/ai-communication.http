@@ -1,28 +1,44 @@
 ### AI communication service (http://localhost:18105)
 @base = http://localhost:18105
+@dashboard = http://localhost:18106
+
+### Sign in first: every API takes a token from the ops dashboard. Admin may do everything;
+### agent may read and approve/reject/retry. Passwords come from your .env (demo defaults here).
+# @name login
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "admin-demo-pass" }
 
 ### Which LLM writes the messages, and is its circuit breaker open?
 GET {{base}}/api/v1/communications/llm
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Latest messages (customer message, agent summary, how each was written)
 GET {{base}}/api/v1/communications?limit=20
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Only the ones the template wrote (LLM off, down, slow, or a guardrail said no)
 GET {{base}}/api/v1/communications?mode=FALLBACK_TEMPLATE&limit=20
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Everything a customer was told
 # @name forBooking
 GET {{base}}/api/v1/communications?bookingId=BK-00001
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### One message
 GET {{base}}/api/v1/communications/{{forBooking.response.body.$[0].messageId}}
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Counts: LLM vs template, why the template was used, which guardrails the model broke
 GET {{base}}/api/v1/communications/stats
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Preview: write the message for an outcome without storing or sending it.
 # Calls the LLM when one is configured. Change the facts and watch the guardrails react.
 POST {{base}}/api/v1/communications/preview
+Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 {
@@ -55,6 +71,8 @@ Content-Type: application/json
 
 ### Metrics: LLM latency, template rate, guardrail violations
 GET {{base}}/actuator/prometheus
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### Health
 GET {{base}}/actuator/health
+Authorization: Bearer {{login.response.body.accessToken}}

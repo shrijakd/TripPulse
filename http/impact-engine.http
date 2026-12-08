@@ -1,18 +1,32 @@
 ### TripPulse impact-engine: inspect live state
 ### Run after seeding bookings and playing a scenario (see ingestion.http).
 @host = http://localhost:18102
+@dashboard = http://localhost:18106
+
+### Sign in first: every API takes a token from the ops dashboard. Admin may do everything;
+### agent may read and approve/reject/retry. Passwords come from your .env (demo defaults here).
+# @name login
+POST {{dashboard}}/api/v1/auth/login
+Content-Type: application/json
+
+{ "username": "admin", "password": "admin-demo-pass" }
 
 ### 1. Alert episodes still open or in effect (re-issues are folded in: see alertCount)
 GET {{host}}/api/v1/impact/episodes
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### 2. How many bookings are watched under an impact key
 GET {{host}}/api/v1/impact/index/LOC:FCO?limit=10
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### 3. A flight key (flight numbers are canonicalised: BA548 = BA0548)
 GET {{host}}/api/v1/impact/index/FLT:BA548:2026-12-07
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### 4. Health, including the Kafka Streams state
 GET {{host}}/actuator/health
+Authorization: Bearer {{login.response.body.accessToken}}
 
 ### 5. Impact metrics: alerts by decision, impacts by band, assessment latency histogram
 GET {{host}}/actuator/prometheus
+Authorization: Bearer {{login.response.body.accessToken}}
