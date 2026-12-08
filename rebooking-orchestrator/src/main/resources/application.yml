@@ -60,6 +60,11 @@ server:
   shutdown: graceful
 
 trippulse:
+  # Access tokens are issued by the ops dashboard. Its public keys are fetched (and cached) from the
+  # JWK set; a token with an unknown key id triggers a re-fetch, so the dashboard can rotate keys.
+  security:
+    jwt:
+      jwk-set-uri: ${TRIPPULSE_JWT_JWK_SET_URI:http://localhost:18106/.well-known/jwks.json}
   orchestrator:
     max-step-attempts: 3
     max-compensation-attempts: 5

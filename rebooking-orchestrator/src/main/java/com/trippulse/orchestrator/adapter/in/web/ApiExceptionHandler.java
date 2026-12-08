@@ -1,5 +1,6 @@
 package com.trippulse.orchestrator.adapter.in.web;
 
+import com.trippulse.orchestrator.application.port.in.SagaAdministration.RetryNotPermittedException;
 import com.trippulse.orchestrator.application.port.in.SagaAdministration.UnknownSagaException;
 import com.trippulse.orchestrator.application.port.out.ConcurrentSagaUpdateException;
 import com.trippulse.orchestrator.domain.IllegalSagaTransitionException;
@@ -20,7 +21,13 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.NOT_FOUND, "Unknown saga", e.getMessage());
     }
 
-    /** Approving a saga that is not waiting for approval, or two agents deciding at once. */
+    /** Retrying a saga that ended in manual review, without the admin role. */
+    @ExceptionHandler(RetryNotPermittedException.class)
+    ResponseEntity<ProblemDetail> forbidden(RetryNotPermittedException e) {
+        return problem(HttpStatus.FORBIDDEN, "Retry needs a reviewer", e.getMessage());
+    }
+
+    /** Approving a saga that is not waiting for approval, two agents deciding at once, a second retry. */
     @ExceptionHandler({IllegalSagaTransitionException.class, ConcurrentSagaUpdateException.class})
     ResponseEntity<ProblemDetail> conflict(RuntimeException e) {
         return problem(HttpStatus.CONFLICT, "Saga state conflict", e.getMessage());

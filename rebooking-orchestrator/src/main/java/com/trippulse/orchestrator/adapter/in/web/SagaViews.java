@@ -5,7 +5,7 @@ import com.trippulse.orchestrator.domain.CurrentItem;
 import com.trippulse.orchestrator.domain.ItemSnapshot;
 import com.trippulse.orchestrator.domain.PlannedChange;
 import com.trippulse.orchestrator.domain.Saga;
-import jakarta.validation.constraints.NotBlank;
+import com.trippulse.orchestrator.domain.SagaRetry;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -19,14 +19,16 @@ final class SagaViews {
 
     record SagaSummary(String sagaId, String impactId, String bookingId, String customer, String disruptionType,
                        String severityBand, String status, String step, int attempt, String outcome, String failedStep,
-                       String failureReason, Instant createdAt, Instant updatedAt, Instant completedAt) {
+                       String failureReason, Instant createdAt, Instant updatedAt, Instant completedAt, int round,
+                       String retryOf, String retryPolicy) {
 
         static SagaSummary of(Saga s) {
             return new SagaSummary(s.id().toString(), s.impactId(), s.bookingId(), s.request().customer().displayName(),
                     s.request().disruptionType().name(), s.request().severityBand().name(), s.status().name(),
                     s.step().name(), s.attempt(), s.outcome().map(Enum::name).orElse(null),
                     s.failedStep().map(Enum::name).orElse(null), s.failureReason().orElse(null), s.createdAt(),
-                    s.updatedAt(), s.completedAt().orElse(null));
+                    s.updatedAt(), s.completedAt().orElse(null), s.round(),
+                    s.retry().map(r -> r.retryOf().toString()).orElse(null), s.retryPolicy().name());
         }
     }
 
@@ -46,13 +48,13 @@ final class SagaViews {
 
     record SagaDetail(SagaSummary saga, String disruptionId, String impactKey, int severityScore,
                       Instant disruptionIngestedAt, Instant triggeredAt, List<ChangeView> plan, ApprovalDecision decision, Instant nextAttemptAt,
-                      long version) {
+                      long version, SagaRetry retry) {
 
         static SagaDetail of(Saga s) {
             return new SagaDetail(SagaSummary.of(s), s.request().disruptionId(), s.request().impactKey(),
                     s.request().severityScore(), s.request().disruptionIngestedAt(), s.request().triggeredAt(),
                     s.plan().stream().map(ChangeView::of).toList(), s.decision().orElse(null),
-                    s.nextAttemptAt().orElse(null), s.version());
+                    s.nextAttemptAt().orElse(null), s.version(), s.retry().orElse(null));
         }
     }
 
@@ -63,9 +65,13 @@ final class SagaViews {
         }
     }
 
-    record ApproveRequest(@NotBlank @Size(max = 100) String decidedBy, @Size(max = 500) String note) {
+    /** The decider is the caller (token subject); a decidedBy field in the body is ignored. */
+    record ApproveRequest(@Size(max = 500) String note) {
     }
 
-    record RejectRequest(@NotBlank @Size(max = 100) String decidedBy, @Size(max = 500) String reason) {
+    record RejectRequest(@Size(max = 500) String reason) {
+    }
+
+    record RetryRequest(@Size(max = 500) String note) {
     }
 }

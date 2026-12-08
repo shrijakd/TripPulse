@@ -111,8 +111,9 @@ class OrchestratorConfig {
     }
 
     @Bean
-    SagaAdministration sagaAdministration(SagaRepository repository, SagaDispatcher dispatcher, Clock clock) {
-        return new SagaAdministrationService(repository, dispatcher, clock);
+    SagaAdministration sagaAdministration(SagaRepository repository, SagaDispatcher dispatcher, SagaMetrics metrics,
+                                          Clock clock) {
+        return new SagaAdministrationService(repository, dispatcher, metrics, clock);
     }
 
     @Bean
