@@ -29,6 +29,7 @@
         <module>trippulse-domain</module>
         <module>trippulse-contracts</module>
         <module>trippulse-security</module>
+        <module>trippulse-observability</module>
         <module>ingestion-service</module>
         <module>impact-engine</module>
         <module>supplier-adapters</module>
@@ -92,6 +93,19 @@
             <dependency>
                 <groupId>com.trippulse</groupId>
                 <artifactId>trippulse-security</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
+            </dependency>
+
+            <dependency>
+                <groupId>com.trippulse</groupId>
+                <artifactId>trippulse-observability</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.trippulse</groupId>
+                <artifactId>trippulse-observability</artifactId>
                 <version>${project.version}</version>
                 <type>test-jar</type>
                 <scope>test</scope>
