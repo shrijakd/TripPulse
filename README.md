@@ -5,10 +5,10 @@ supplier closures in real time, works out which bookings each one affects, reboo
 saga (with a full undo if any supplier step fails), and writes AI-generated messages to customers
 and agents.
 
-> **Status: Phase 5 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
+> **Status: Phase 6 of 7 complete.** Domain model, Avro contracts, local infrastructure, the
 > ingestion service with its scenario simulator, the Kafka Streams impact engine, the rebooking
-> saga with its supplier adapters, and the AI communication service. The ops dashboard arrives in
-> phase 6.
+> saga with its supplier adapters, the AI communication service, and the live ops dashboard with
+> JWT security across every API. Observability, load tests and the Helm chart arrive in phase 7.
 
 ## Architecture (target)
 
@@ -19,9 +19,13 @@ flowchart LR
     bk[(bookings.itinerary<br/>compacted)] --> ie
     ie -- bookings.impacted --> orch[rebooking-orchestrator<br/>saga + outbox]
     orch <-->|HTTP + Resilience4j| sup[supplier-adapters<br/>hotel / tour / guide / coach]
-    orch -- rebooking.saga.progress --> dash[ops-dashboard<br/>WebSocket]
+    orch -- rebooking.saga.progress --> dash[ops-dashboard<br/>React + STOMP]
     orch -- rebooking.outcomes --> ai[ai-communication-service<br/>Spring AI]
+    orch -- rebooking.outcomes --> dash
+    ing -- disruptions.raw --> dash
+    ie -- bookings.impacted --> dash
     ai -- comms.generated --> dash
+    dash -. "approve / reject / retry<br/>(caller's JWT)" .-> orch
     orch --- pg[(PostgreSQL)]
     orch --- redis[(Redis)]
 ```
@@ -36,7 +40,9 @@ flowchart LR
 | `impact-engine/` | Kafka Streams: booking index by impact key, alert de-duplication into episodes, two-way disruption/booking matching, exactly-once `bookings.impacted`. |
 | `rebooking-orchestrator/` | Saga per impact: find alternatives, approval gate, hold, confirm, cancel originals, compensation. Postgres saga store + transactional outbox, Redis idempotency and booking locks, DLT. |
 | `supplier-adapters/` | One API for hotel, tour, guide and coach suppliers (simulated, deterministic), each behind its own Resilience4j retry, circuit breaker and bulkhead. Chaos switches for demos. |
+| `trippulse-security/` | Shared Spring Security setup: stateless JWT resource server, role mapping (admin implies agent), RS256-only validation. Its test-jar mints tokens for every service's tests. |
 | `ai-communication-service/` | A customer message and an agent summary per saga outcome. Spring AI (Anthropic, OpenAI or Ollama, or none), prompt templates, structured output, deterministic guardrails, a multilingual fallback template, a Postgres message log. |
+| `ops-dashboard/` | The live operations view and the token issuer. Projects five topics into memory, pushes batched deltas over STOMP, relays approve / reject / retry to the orchestrator with the caller's token. React + TypeScript UI in `ops-dashboard/ui`, built into the jar by Maven. |
 | `Dockerfile` | One multi-stage build for every service (`--build-arg MODULE=...`). |
 | `http/` | Ready-to-run sample requests (VS Code REST Client / IntelliJ HTTP Client). |
 | `infra/` | Topic definitions, Postgres init scripts. Later: Prometheus, Grafana, Helm. |
@@ -68,6 +74,7 @@ docker compose ps        # wait until everything shows "healthy"; kafka-init exi
 | rebooking-orchestrator | http://localhost:18103 (`/api/v1/sagas`, `/actuator/health`) |
 | supplier-adapters | http://localhost:18104 (`/api/v1/chaos`, `/actuator/circuitbreakers`) |
 | ai-communication-service | http://localhost:18105 (`/api/v1/communications`, `/api/v1/communications/llm`) |
+| **ops-dashboard** | **http://localhost:18106** (the UI; sign in as `agent` / `agent-demo-pass` or `admin` / `admin-demo-pass`) |
 
 Host ports are offset from the defaults so TripPulse can run next to other local projects.
 Copy `.env.example` to `.env` to change them. Stop with `docker compose down`; add `-v` to also
@@ -78,17 +85,34 @@ The full stack already uses about 2 GB, so with both running, give Docker at lea
 memory, or run `docker compose stop` before `./mvnw verify`. With less memory, the tests fail at
 random as containers lose their connections.
 
+## Sign in: every API needs a token
+
+Since phase 6 every service checks a JWT. The ops dashboard issues them; the demo accounts'
+passwords come from `.env` (defaults `agent-demo-pass` and `admin-demo-pass`). The commands below
+use an admin token, which may do everything (an agent may read, approve, reject and retry, but not
+seed data, play scenarios or switch chaos on):
+
+```bash
+TOKEN=$(curl -s -X POST localhost:18106/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin-demo-pass"}' | sed -E 's/.*"accessToken":"([^"]+)".*/\1/')
+AUTH="Authorization: Bearer $TOKEN"
+```
+
+Tokens last 60 minutes. Without one the APIs answer 401; with the wrong role, 403. Health and
+Prometheus endpoints, feed webhooks and the supplier API stay open. See
+[ADR 0012](docs/adr/0012-jwt-security-and-roles.md).
+
 ## Try it: ingest disruptions
 
 ```bash
 # 1. Seed 300 demo trips (London/Paris/Frankfurt/Madrid to Rome, Barcelona, Athens)
-curl -X POST "localhost:18101/api/v1/simulator/bookings?count=300&seed=42"
+curl -H "$AUTH" -X POST "localhost:18101/api/v1/simulator/bookings?count=300&seed=42"
 
 # 2. Play the storm. Speed 60 = a 6-hour storm's alerts arrive in about a minute.
-curl -X POST "localhost:18101/api/v1/simulator/scenarios/storm-closes-airport/runs?speed=60"
+curl -H "$AUTH" -X POST "localhost:18101/api/v1/simulator/scenarios/storm-closes-airport/runs?speed=60"
 
 # 3. Follow the run (runId from step 2); outcomes show PUBLISHED / DUPLICATE / IGNORED
-curl "localhost:18101/api/v1/simulator/runs/<runId>"
+curl -H "$AUTH" "localhost:18101/api/v1/simulator/runs/<runId>"
 ```
 
 Then open Kafka UI (http://localhost:18080) and look at `disruptions.raw` (keyed by impact key)
@@ -112,10 +136,10 @@ alert against every booking:
 
 ```bash
 # Alert episodes: 10 storm alerts fold into 5 episodes (alertCount shows the re-issues)
-curl localhost:18102/api/v1/impact/episodes
+curl -H "$AUTH" localhost:18102/api/v1/impact/episodes
 
 # How many trips are watched under an airport
-curl "localhost:18102/api/v1/impact/index/LOC:FCO?limit=5"
+curl -H "$AUTH" "localhost:18102/api/v1/impact/index/LOC:FCO?limit=5"
 ```
 
 In Kafka UI, `bookings.impacted` holds one record per booking hit, keyed by booking id. Each
@@ -146,10 +170,10 @@ is confirmed. With the trips seeded and an alert played (above), the sagas have 
 
 ```bash
 # Latest sagas: REBOOKED, NO_ACTION_NEEDED (the trip still works), or waiting for an agent
-curl "localhost:18103/api/v1/sagas?limit=20"
+curl -H "$AUTH" "localhost:18103/api/v1/sagas?limit=20"
 
 # One saga: the plan per item (RESCHEDULED / REPLACED / CANCELLED / UNCHANGED), holds, decision
-curl "localhost:18103/api/v1/sagas/<sagaId>"
+curl -H "$AUTH" "localhost:18103/api/v1/sagas/<sagaId>"
 ```
 
 **Approval gate.** A plan that cancels an item, or changes more than 3, waits for a person before
@@ -158,24 +182,24 @@ starts the holds; rejection leaves the trip untouched. Later impacts on the same
 behind it.
 
 ```bash
-curl "localhost:18103/api/v1/sagas?status=AWAITING_APPROVAL"
-curl -X POST localhost:18103/api/v1/sagas/<sagaId>/approve      -H 'Content-Type: application/json' -d '{"decidedBy":"agent-7","note":"customer agreed"}'
+curl -H "$AUTH" "localhost:18103/api/v1/sagas?status=AWAITING_APPROVAL"
+curl -H "$AUTH" -X POST localhost:18103/api/v1/sagas/<sagaId>/approve      -H 'Content-Type: application/json' -d '{"note":"customer agreed"}'
 ```
 
 **Chaos: watch a compensation.** Make tour holds fail while searches keep working, then delay a
 flight:
 
 ```bash
-curl -X PUT localhost:18104/api/v1/chaos/tour -H 'Content-Type: application/json'      -d '{"outage":true,"operations":["hold"]}'
+curl -H "$AUTH" -X PUT localhost:18104/api/v1/chaos/tour -H 'Content-Type: application/json'      -d '{"outage":true,"operations":["hold"]}'
 
 curl -X POST localhost:18101/api/v1/feeds/flight-status -H 'Content-Type: application/json' -d '{
   "updateId":"chaos-1","flightNumber":"AF 1148","origin":"CDG","destination":"BCN",
   "scheduledDeparture":"<today>T20:00:00Z","estimatedDeparture":"<tomorrow>T00:00:00Z",
   "status":"DELAYED","reportedAt":"<now>"}'
 
-curl "localhost:18103/api/v1/sagas?status=COMPENSATED"   # outcome ROLLED_BACK, failedStep HOLD_TOUR
-curl localhost:18104/actuator/circuitbreakers             # tour OPEN; hotel, guide, coach CLOSED
-curl -X DELETE localhost:18104/api/v1/chaos               # clear faults, close breakers
+curl -H "$AUTH" "localhost:18103/api/v1/sagas?status=COMPENSATED"   # outcome ROLLED_BACK, failedStep HOLD_TOUR
+curl -H "$AUTH" localhost:18104/actuator/circuitbreakers             # tour OPEN; hotel, guide, coach CLOSED
+curl -H "$AUTH" -X DELETE localhost:18104/api/v1/chaos               # clear faults, close breakers
 ```
 
 Each saga holds the hotel, then fails on the tour. The orchestrator retries 3 times, honouring
@@ -214,18 +238,18 @@ agent. It stores both, then publishes them to `comms.generated`. Outcomes where 
 
 ```bash
 # Which LLM is in use, and the state of its circuit breaker
-curl localhost:18105/api/v1/communications/llm
+curl -H "$AUTH" localhost:18105/api/v1/communications/llm
 
 # Latest messages, or those for one booking
-curl "localhost:18105/api/v1/communications?limit=20"
-curl "localhost:18105/api/v1/communications?bookingId=BK-00279"
+curl -H "$AUTH" "localhost:18105/api/v1/communications?limit=20"
+curl -H "$AUTH" "localhost:18105/api/v1/communications?bookingId=BK-00279"
 
 # Counts by mode, fallback reason, guardrail rule and outcome
-curl localhost:18105/api/v1/communications/stats
+curl -H "$AUTH" localhost:18105/api/v1/communications/stats
 
 # Dry run: the fact sheet the LLM would see, and the message it would get. Nothing is stored.
 # (sample body in http/ai-communication.http)
-curl -X POST localhost:18105/api/v1/communications/preview -H 'Content-Type: application/json' -d @outcome.json
+curl -H "$AUTH" -X POST localhost:18105/api/v1/communications/preview -H 'Content-Type: application/json' -d @outcome.json
 ```
 
 **No API key needed.** The default provider is `none`, so every message comes from a fixed
@@ -292,6 +316,43 @@ flowchart LR
     DB --> P[comms.generated]
 ```
 
+## Try it: the live ops dashboard
+
+Open <http://localhost:18106> and sign in as `agent` or `admin` (passwords from `.env`). The page
+shows a map of the airports with open disruptions, KPIs, the disruption list, the affected
+bookings and, for a selected booking, every saga with its steps, its outcome and the customer
+message. It stays live over a STOMP WebSocket: one snapshot on connect, then numbered deltas every
+250 ms; a gap in the numbers makes the page fetch a fresh snapshot.
+
+The dashboard reads Kafka, not the other services' databases: on start it replays the last 24
+hours of the five topics into memory. On the demo stack it rebuilt 298 bookings and 4 disruptions
+in a few seconds. During a 75-second storm a STOMP client counted 60 deltas carrying 2,585
+entities (at most 139 in one frame) across versions 19161 to 22723, with no gap.
+
+Overrides go through the dashboard, which passes the caller's token on to the orchestrator:
+
+```bash
+SAGA=<a saga id from the snapshot or the page>
+curl -s -H "$AUTH" localhost:18106/api/v1/ops/snapshot | head -c 400; echo
+curl -s -X POST -H "$AUTH" -H 'Content-Type: application/json'   localhost:18106/api/v1/ops/sagas/$SAGA/approve -d '{"note":"customer agreed"}'
+curl -si -X POST -H "$AUTH" -H 'Content-Type: application/json'   localhost:18106/api/v1/ops/sagas/$SAGA/retry -d '{"note":"supplier is back"}'
+```
+
+- **Approve / reject** a saga that is `AWAITING_APPROVAL` (200, or 409 if it moved on).
+- **Retry** a finished saga as a new round. A retry answers 201 with
+  `Location: /api/v1/ops/sagas/{newSagaId}`; the old saga shows `supersededBy`, and a second retry
+  of the same saga answers 409 naming the round that already exists. In the demo, after a tour
+  supplier outage, a retried saga was rebooked in about 0.4 s.
+
+| Who | Sees the dashboard | Approve / reject | Retry `COMPENSATED` or `REJECTED` (SAFE) | Retry `FAILED` (NEEDS_REVIEW) | Seed data, scenarios, chaos, metrics |
+|---|---|---|---|---|---|
+| agent | ✅ | ✅ | ✅ | ❌ | ❌ |
+| admin | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+The page shows only the buttons the signed-in role may use; the services enforce the same rules.
+[`http/ops-dashboard.http`](http/ops-dashboard.http) has every request. When a token expires the
+socket closes with code 4401 and the page asks for a new sign-in.
+
 ## Domain model
 
 ```
@@ -344,6 +405,8 @@ deliberate, compatible schema change, refresh the snapshots:
 - [ADR 0008](docs/adr/0008-rebooking-saga-and-outbox.md): rebooking: orchestrated saga, transactional outbox, per-booking ordering, approval gate
 - [ADR 0009](docs/adr/0009-supplier-adapters-and-resilience4j.md): supplier adapters: one API, per-type Resilience4j, built-in chaos
 - [ADR 0010](docs/adr/0010-ai-communication-guardrails-and-fallback.md): AI communication: facts-only prompts, deterministic guardrails, a template that always works
+- [ADR 0011](docs/adr/0011-ops-dashboard-live-projection-and-overrides.md): ops dashboard: in-memory projection from Kafka, STOMP snapshot + deltas, overrides and retry through the orchestrator
+- [ADR 0012](docs/adr/0012-jwt-security-and-roles.md): security: RS256 JWTs issued by the dashboard, verified by every service; roles agent and admin
 
 ## Roadmap
 
@@ -352,5 +415,5 @@ deliberate, compatible schema change, refresh the snapshots:
 3. ✅ impact-engine (Kafka Streams) with topology tests
 4. ✅ Saga orchestrator, supplier adapters, compensation
 5. ✅ Spring AI communication service
-6. Ops dashboard over WebSocket
+6. ✅ Ops dashboard over WebSocket, JWT security and roles
 7. Observability, load test, Helm chart, final README
