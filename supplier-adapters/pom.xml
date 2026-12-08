@@ -24,6 +24,10 @@
             <artifactId>trippulse-security</artifactId>
         </dependency>
         <dependency>
+            <groupId>com.trippulse</groupId>
+            <artifactId>trippulse-observability</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>

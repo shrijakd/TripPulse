@@ -1,5 +1,6 @@
 package com.trippulse.comms.config;
 
+import com.trippulse.observability.ContextPropagation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.trippulse.avro.comms.CommunicationGenerated;
 import com.trippulse.comms.adapter.in.kafka.OutcomeListener;
@@ -88,7 +89,8 @@ class CommsConfig {
     /** LLM calls run here so the listener thread can stop waiting at the deadline. */
     @Bean(destroyMethod = "shutdownNow")
     ExecutorService llmExecutor() {
-        return Executors.newVirtualThreadPerTaskExecutor();
+        // Propagating: the model call shows up inside the trace of the outcome that asked for it.
+        return ContextPropagation.propagating(Executors.newVirtualThreadPerTaskExecutor());
     }
 
     @Bean

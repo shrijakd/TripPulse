@@ -28,7 +28,9 @@ public class MicrometerCommsMetrics implements CommsMetrics {
         Timer.builder("trippulse.comms.llm.latency")
                 .description("LLM call duration by outcome")
                 .tag("outcome", outcome)
-                .publishPercentiles(0.5, 0.95, 0.99)
+                .publishPercentileHistogram()      // buckets add up across replicas; percentiles do not
+                .minimumExpectedValue(Duration.ofMillis(50))
+                .maximumExpectedValue(Duration.ofSeconds(60))
                 .register(registry)
                 .record(latency);
     }

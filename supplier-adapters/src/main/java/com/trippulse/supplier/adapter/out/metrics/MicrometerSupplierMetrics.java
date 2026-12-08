@@ -27,7 +27,9 @@ public final class MicrometerSupplierMetrics implements SupplierMetrics {
                 .tag("type", type.key())
                 .tag("operation", operation)
                 .tag("outcome", outcome)
-                .publishPercentiles(0.5, 0.95, 0.99)
+                .publishPercentileHistogram()      // buckets add up across replicas; percentiles do not
+                .minimumExpectedValue(Duration.ofMillis(1))
+                .maximumExpectedValue(Duration.ofSeconds(30))
                 .register(registry)
                 .record(duration);
     }
