@@ -1,0 +1,26 @@
+{
+  "name": "trippulse-ops-dashboard-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Live operations dashboard for TripPulse. Built by Maven into the ops-dashboard jar.",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc --noEmit && node scripts/run-vitest.mjs",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@stomp/stompjs": "7.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
