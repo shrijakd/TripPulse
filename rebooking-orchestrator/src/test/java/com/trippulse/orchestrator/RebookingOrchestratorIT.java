@@ -32,6 +32,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
+import com.trippulse.orchestrator.domain.Saga;
+import com.trippulse.security.test.TestJwts;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
@@ -64,6 +69,7 @@ import static org.awaitility.Awaitility.await;
  */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Import(TestJwts.Decoder.class)
 class RebookingOrchestratorIT {
 
     static final Network NETWORK = Network.newNetwork();
@@ -127,6 +133,15 @@ class RebookingOrchestratorIT {
 
     @Autowired
     TestRestTemplate http;
+
+    @LocalServerPort
+    int port;
+
+    /** Every call in these tests is made by an agent, unless a test says otherwise. */
+    @BeforeEach
+    void actAsAnAgent() {
+        TestJwts.actAs(http, TestJwts.agent());
+    }
 
     @Autowired
     JdbcClient jdbc;
@@ -238,15 +253,58 @@ class RebookingOrchestratorIT {
         List<Map<String, Object>> waiting = http.getForObject("/api/v1/sagas?bookingId=BK-IT-GUIDE", List.class);
         String sagaId = (String) waiting.getFirst().get("sagaId");
 
-        var approved = http.postForEntity("/api/v1/sagas/" + sagaId + "/approve", Map.of("decidedBy", "agent-7", "note", "drop the guide"), Map.class);
+        var approved = http.postForEntity("/api/v1/sagas/" + sagaId + "/approve", Map.of("note", "drop the guide"), Map.class);
         assertThat(approved.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(http.postForEntity("/api/v1/sagas/" + sagaId + "/approve", Map.of("decidedBy", "agent-8"), Map.class).getStatusCode())
+        assertThat(((Map<String, Object>) approved.getBody().get("decision")).get("decidedBy")).isEqualTo(TestJwts.AGENT_USER);
+        assertThat(http.postForEntity("/api/v1/sagas/" + sagaId + "/approve", Map.of(), Map.class).getStatusCode())
                 .isEqualTo(HttpStatus.CONFLICT);
 
         RebookingOutcome outcome = (RebookingOutcome) read(Topics.REBOOKING_OUTCOMES, r -> "BK-IT-GUIDE".equals(r.key()))
                 .stream().filter(r -> "BK-IT-GUIDE".equals(r.key())).findFirst().orElseThrow().value();
         assertThat(outcome.getStatus().name()).isEqualTo("REBOOKED");
         assertThat(outcome.getChanges()).anySatisfy(c -> assertThat(c.getAction().name()).isEqualTo("CANCELLED"));
+    }
+
+    /**
+     * Tour holds fail, so the saga rolls back. Once the supplier is back an agent retries: a new
+     * saga (round 1) rebooks the trip, and a second outcome with its own id is published, so the
+     * customer hears about the new result. Retrying the old saga again is refused.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRolledBackSagaIsRetriedByAnAgentAndAnnouncedAsANewOutcome() {
+        SUPPLIERS.downFor.put(com.trippulse.domain.booking.ItemType.TOUR, java.util.Set.of("hold"));
+        publish(impact("imp-it-retry", "BK-IT-RETRY", ItemType.TOUR, "T1", "TOUR-FCO-COLOSSEUM"));
+        read(Topics.REBOOKING_OUTCOMES, r -> "BK-IT-RETRY".equals(r.key())
+                && ((RebookingOutcome) r.value()).getStatus().name().equals("ROLLED_BACK"));
+        SUPPLIERS.downFor.clear();
+        String original = Saga.idFor("imp-it-retry").toString();
+
+        var retried = http.postForEntity("/api/v1/sagas/" + original + "/retry", Map.of("note", "tours are back"), Map.class);
+
+        assertThat(retried.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String retryId = (String) ((Map<String, Object>) retried.getBody().get("saga")).get("sagaId");
+        assertThat(retryId).isEqualTo(Saga.idFor("imp-it-retry", 1).toString());
+        List<RebookingOutcome> outcomes = read(Topics.REBOOKING_OUTCOMES, r -> "BK-IT-RETRY".equals(r.key())
+                && ((RebookingOutcome) r.value()).getStatus().name().equals("REBOOKED"))
+                .stream().filter(r -> "BK-IT-RETRY".equals(r.key())).map(r -> (RebookingOutcome) r.value()).toList();
+        assertThat(outcomes).extracting(o -> o.getStatus().name()).containsExactly("ROLLED_BACK", "REBOOKED");
+        assertThat(outcomes).extracting(RebookingOutcome::getSagaId).containsExactly(original, retryId);
+        assertThat(outcomes).extracting(RebookingOutcome::getOutcomeId).doesNotHaveDuplicates();
+
+        assertThat(http.postForEntity("/api/v1/sagas/" + original + "/retry", Map.of(), Map.class).getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        Map<String, Object> detail = http.getForObject("/api/v1/sagas/" + retryId, Map.class);
+        assertThat(((Map<String, Object>) detail.get("retry")).get("requestedBy")).isEqualTo(TestJwts.AGENT_USER);
+    }
+
+    @Test
+    void theApiNeedsAToken() {
+        TestRestTemplate anonymous = new TestRestTemplate();
+        assertThat(anonymous.getForEntity("http://localhost:" + port + "/api/v1/sagas", String.class).getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(anonymous.getForEntity("http://localhost:" + port + "/actuator/health", String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 
     @Test

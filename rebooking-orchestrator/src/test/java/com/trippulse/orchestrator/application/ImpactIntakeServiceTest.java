@@ -61,6 +61,14 @@ class ImpactIntakeServiceTest {
         }
 
         @Override
+        public void retried(com.trippulse.orchestrator.domain.SagaStatus from) {
+        }
+
+        @Override
+        public void retryFinished(com.trippulse.orchestrator.domain.OutcomeStatus outcome) {
+        }
+
+        @Override
         public void lockContended() {
         }
     };

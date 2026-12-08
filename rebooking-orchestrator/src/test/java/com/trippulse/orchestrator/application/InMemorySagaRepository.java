@@ -41,7 +41,9 @@ public class InMemorySagaRepository implements SagaRepository {
 
     @Override
     public synchronized boolean create(Saga saga) {
-        if (sagas.values().stream().anyMatch(s -> s.saga().impactId().equals(saga.impactId()))) {
+        // Same rule as the database: one saga per (impact, round), and saga ids are unique.
+        if (sagas.containsKey(saga.id()) || sagas.values().stream().anyMatch(
+                s -> s.saga().impactId().equals(saga.impactId()) && s.saga().round() == saga.round())) {
             return false;
         }
         outbox.addAll(saga.pendingEvents());
@@ -125,6 +127,6 @@ public class InMemorySagaRepository implements SagaRepository {
         return Saga.restore(s.id(), s.request(), s.createdAt(), s.status(), s.step(), s.attempt(), s.plan(),
                 s.failedStep().orElse(null), s.failureReason().orElse(null), s.outcome().orElse(null),
                 s.decision().orElse(null), s.progressSequence(), s.nextAttemptAt().orElse(null), s.updatedAt(),
-                s.completedAt().orElse(null), s.version());
+                s.completedAt().orElse(null), s.version(), s.retry().orElse(null));
     }
 }

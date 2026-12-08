@@ -93,6 +93,31 @@ class JdbcSagaRepositoryIT {
     }
 
     @Test
+    void aRetryIsStoredWithItsLineageAndOnlyOncePerRound() {
+        Saga original = Saga.start(request("imp-1", knockOn(TOUR)), T0);
+        repository.create(original);
+        Saga rejected = repository.find(original.id()).orElseThrow();
+        rejected.beginAttempt(T0);
+        rejected.planned(List.of(PlannedChange.cancelled(TOUR, "none")), 3, T0);
+        rejected.reject("agent-1", "keep the original", T0);
+        repository.save(rejected);
+
+        Saga retry = Saga.retry(repository.find(original.id()).orElseThrow(), "agent-7", "try again", T0.plusSeconds(60));
+        assertThat(repository.create(retry)).isTrue();
+        assertThat(repository.create(Saga.retry(repository.find(original.id()).orElseThrow(), "agent-8", null, T0)))
+                .as("a second retry of the same saga").isFalse();
+        assertThat(repository.create(Saga.start(request("imp-1", knockOn(TOUR)), T0)))
+                .as("a replayed impact still maps to round 0").isFalse();
+
+        Saga loaded = repository.find(retry.id()).orElseThrow();
+        assertThat(loaded.round()).isEqualTo(1);
+        assertThat(loaded.retry()).isEqualTo(retry.retry());
+        assertThat(repository.find(original.id()).orElseThrow().retry()).isEmpty();
+        assertThat(repository.headOf(loaded.bookingId())).hasValueSatisfying(h -> assertThat(h.id()).isEqualTo(retry.id()));
+        assertThat(repository.list(null, loaded.bookingId(), 10)).extracting(Saga::round).containsExactly(1, 0);
+    }
+
+    @Test
     void aStaleCopyCannotOverwriteANewerSave() {
         repository.create(Saga.start(request("imp-1", knockOn(TOUR)), T0));
         Saga first = repository.find(Saga.idFor("imp-1")).orElseThrow();
