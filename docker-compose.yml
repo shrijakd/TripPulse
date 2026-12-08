@@ -1,8 +1,12 @@
 # TripPulse local stack. One command: `docker compose up -d`
 #
-# Phase 1 brings up the infrastructure. Each later phase adds its service here.
+# Infrastructure, the six services, and Prometheus + Grafana + Tempo. Kafka UI is opt-in:
+# `docker compose --profile tools up -d kafka-ui`.
 # Host ports are deliberately offset from the defaults (15432 not 5432 ...) so TripPulse can
 # run next to other local projects. Override any of them in a .env file (see .env.example).
+#
+# Every container has a memory limit. Without one a JVM sizes its heap from the whole Docker VM,
+# and six of them under load can starve Kafka. The whole stack fits in about 3.5 GB.
 name: trippulse
 
 x-healthcheck-defaults: &healthcheck-defaults
@@ -11,15 +15,23 @@ x-healthcheck-defaults: &healthcheck-defaults
   retries: 12
   start_period: 20s
 
+# Spans go to Tempo. The demo keeps every trace; for a load test set TRACING_SAMPLING_PROBABILITY=0.1
+# (as production does, see the Helm chart): tracing every saga of a storm costs more than the storm.
+x-tracing: &tracing
+  MANAGEMENT_OTLP_TRACING_ENDPOINT: http://tempo:4318/v1/traces
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: ${TRACING_SAMPLING_PROBABILITY:-1.0}
+
 services:
   # ---------------------------------------------------------------------------
   # Kafka in KRaft mode: a single node acting as both broker and controller.
-  # No ZooKeeper. Production (Helm) runs 3 controllers + 3 brokers.
+  # No ZooKeeper. Production runs 3 controllers + 3 brokers (a managed service or an operator such
+  # as Strimzi); the Helm chart deploys the TripPulse services and points them at it.
   # ---------------------------------------------------------------------------
   kafka:
     image: apache/kafka:3.9.2
     container_name: trippulse-kafka
     hostname: kafka
+    mem_limit: 1g
     ports:
       - "${KAFKA_HOST_PORT:-19092}:19092"
     environment:
@@ -43,6 +55,7 @@ services:
       # should fail loudly, not silently create a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
@@ -69,6 +82,7 @@ services:
     image: confluentinc/cp-schema-registry:7.9.11
     container_name: trippulse-schema-registry
     hostname: schema-registry
+    mem_limit: 512m
     depends_on:
       kafka:
         condition: service_healthy
@@ -81,6 +95,7 @@ services:
       SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: 1
       # Consumers must always be able to read older data. Matches SchemaCompatibilityTest.
       SCHEMA_REGISTRY_SCHEMA_COMPATIBILITY_LEVEL: backward
+      SCHEMA_REGISTRY_HEAP_OPTS: "-Xms128m -Xmx256m"
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "curl -fsS http://localhost:8081/subjects > /dev/null"]
@@ -91,6 +106,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: trippulse-postgres
+    mem_limit: 256m
     ports:
       - "${POSTGRES_HOST_PORT:-15432}:5432"
     environment:
@@ -113,6 +129,7 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: trippulse-redis
+    mem_limit: 320m
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     ports:
       - "${REDIS_HOST_PORT:-16379}:6379"
@@ -132,6 +149,7 @@ services:
         MODULE: ingestion-service
     image: trippulse/ingestion-service:local
     container_name: trippulse-ingestion
+    mem_limit: 512m
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -142,6 +160,7 @@ services:
     ports:
       - "${INGESTION_HOST_PORT:-18101}:8080"
     environment:
+      <<: *tracing
       # Tokens are issued by the ops dashboard; its public key is fetched on first use.
       TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -161,6 +180,7 @@ services:
         MODULE: impact-engine
     image: trippulse/impact-engine:local
     container_name: trippulse-impact-engine
+    mem_limit: 640m   # RocksDB state stores live off-heap
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -169,6 +189,7 @@ services:
     ports:
       - "${IMPACT_ENGINE_HOST_PORT:-18102}:8080"
     environment:
+      <<: *tracing
       # Tokens are issued by the ops dashboard; its public key is fetched on first use.
       TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -189,9 +210,11 @@ services:
         MODULE: supplier-adapters
     image: trippulse/supplier-adapters:local
     container_name: trippulse-supplier-adapters
+    mem_limit: 448m
     ports:
       - "${SUPPLIER_ADAPTERS_HOST_PORT:-18104}:8080"
     environment:
+      <<: *tracing
       # Tokens are issued by the ops dashboard; its public key is fetched on first use.
       TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
     healthcheck:
@@ -207,6 +230,7 @@ services:
         MODULE: rebooking-orchestrator
     image: trippulse/rebooking-orchestrator:local
     container_name: trippulse-rebooking-orchestrator
+    mem_limit: 512m
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -221,6 +245,7 @@ services:
     ports:
       - "${ORCHESTRATOR_HOST_PORT:-18103}:8080"
     environment:
+      <<: *tracing
       # Tokens are issued by the ops dashboard; its public key is fetched on first use.
       TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -245,6 +270,7 @@ services:
         MODULE: ai-communication-service
     image: trippulse/ai-communication-service:local
     container_name: trippulse-ai-communication-service
+    mem_limit: 512m
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -255,6 +281,7 @@ services:
     ports:
       - "${COMMS_HOST_PORT:-18105}:8080"
     environment:
+      <<: *tracing
       # Tokens are issued by the ops dashboard; its public key is fetched on first use.
       TRIPPULSE_JWT_JWK_SET_URI: http://ops-dashboard:8080/.well-known/jwks.json
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -281,6 +308,7 @@ services:
         MODULE: ops-dashboard
     image: trippulse/ops-dashboard:local
     container_name: trippulse-ops-dashboard
+    mem_limit: 512m
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -289,6 +317,7 @@ services:
     ports:
       - "${DASHBOARD_HOST_PORT:-18106}:8080"
     environment:
+      <<: *tracing
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SCHEMA_REGISTRY_URL: http://schema-registry:8081
       TRIPPULSE_ORCHESTRATOR_URL: http://rebooking-orchestrator:8080
@@ -302,10 +331,80 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness | grep -q UP"]
 
+  # ---------------------------------------------------------------------------
+  # Observability: metrics (Prometheus), traces (Tempo), dashboards (Grafana).
+  # Grafana: http://localhost:13000 (dashboards in the TripPulse folder, open read-only;
+  # sign in as admin to explore). Config lives in infra/observability.
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: trippulse-prometheus
+    mem_limit: 384m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --web.enable-remote-write-receiver     # Tempo writes span metrics and the service graph here
+      - --enable-feature=exemplar-storage      # latency points link to the trace that caused them
+    ports:
+      - "${PROMETHEUS_HOST_PORT:-19090}:9090"
+    volumes:
+      - ./infra/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9090/-/ready > /dev/null"]
+
+  tempo:
+    image: grafana/tempo:2.10.10
+    container_name: trippulse-tempo
+    mem_limit: 384m
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    ports:
+      - "${TEMPO_HOST_PORT:-13200}:3200"
+    volumes:
+      - ./infra/observability/tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: trippulse-grafana
+    mem_limit: 384m
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    ports:
+      - "${GRAFANA_HOST_PORT:-13000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin-demo-pass}
+      # Local demo: dashboards open without signing in, read-only.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/trippulse-overview.json
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health | grep -q ok"]
+      # Grafana 13 starts its app platform before it listens: about 3 minutes while six JVMs
+      # start next to it.
+      start_period: 240s
+
   # Developer UI for topics, messages, consumer lag and schemas: http://localhost:18080
+  # Opt-in (it is a JVM too): docker compose --profile tools up -d kafka-ui
   kafka-ui:
     image: kafbat/kafka-ui:v1.4.2
     container_name: trippulse-kafka-ui
+    profiles: [tools]
+    mem_limit: 512m
     depends_on:
       kafka:
         condition: service_healthy
@@ -319,7 +418,31 @@ services:
       KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
       DYNAMIC_CONFIG_ENABLED: "false"
 
+  # Load test (k6), see load-test/trippulse-load.js. Runs inside the stack's network and also
+  # writes its own request metrics to Prometheus, next to the services' metrics:
+  #   docker compose --profile loadtest run --rm k6
+  k6:
+    image: grafana/k6:2.4.0
+    container_name: trippulse-k6
+    profiles: [loadtest]
+    mem_limit: 256m
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      INGESTION_URL: http://ingestion-service:8080
+      DASHBOARD_URL: http://ops-dashboard:8080
+      SUPPLIERS_URL: http://supplier-adapters:8080
+      PROMETHEUS_URL: http://prometheus:9090
+      ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD:-admin-demo-pass}
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: p(95),p(99),max
+    volumes:
+      - ./load-test:/scripts:ro
+    command: ["run", "--out", "experimental-prometheus-rw", "/scripts/trippulse-load.js"]
+
 volumes:
   kafka-data:
   postgres-data:
   redis-data:
+  prometheus-data:

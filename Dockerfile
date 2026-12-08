@@ -22,13 +22,14 @@ FROM eclipse-temurin:21-jre-alpine
 # libstdc++: Kafka Streams' RocksDB state store is a native library. rocksdbjni ships a musl build
 # for Alpine, but it links against libstdc++, which the slim JRE image does not include (~2 MB).
 RUN apk add --no-cache libstdc++ \
- && addgroup -S trippulse && adduser -S trippulse -G trippulse
+ && addgroup -S -g 10001 trippulse && adduser -S -u 10001 -G trippulse trippulse
 WORKDIR /app
 COPY --from=build /extracted/dependencies/ ./
 COPY --from=build /extracted/spring-boot-loader/ ./
 COPY --from=build /extracted/snapshot-dependencies/ ./
 COPY --from=build /extracted/application/ ./
-USER trippulse
+# A fixed numeric uid: Kubernetes can then verify runAsNonRoot (it cannot for a user name).
+USER 10001:10001
 # Size the heap from the container's memory limit; crash fast (and get restarted) on OOM.
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError" \
     SERVER_PORT=8080
